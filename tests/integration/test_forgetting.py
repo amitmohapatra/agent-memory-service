@@ -11,6 +11,7 @@ from benchmark.common import submit_observation
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.enums import Lifetime, MemoryType, TemporalStatus, Visibility
 from memory_service.modules.jobs.registry import register_handlers
+from tests.support_llm import reading
 
 pytestmark = pytest.mark.integration
 
@@ -52,7 +53,9 @@ async def test_a_year_unused_archives_the_rest_and_keeps_what_recall_needs(
 ) -> None:
     await _say(container, uow_factory, "My dog's name is Buster and he loves the beach.")
     await _say(container, uow_factory, "I live in Seattle.")
-    await _say(container, uow_factory, "Never suggest recipes with cilantro.")
+    rule = "Never suggest recipes with cilantro."
+    with reading(container, rules=[rule]):
+        await _say(container, uow_factory, rule)
     note = await _remember(
         container, uow_factory, "The offsite agenda draft is v3.", MemoryType.SEMANTIC
     )

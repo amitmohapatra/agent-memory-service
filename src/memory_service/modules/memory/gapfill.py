@@ -297,6 +297,12 @@ def payload(
     )[:MAX_INPUT_CHARS]
 
 
+def persons_message(observation: Observation) -> bool:
+    """Whether ``observation`` is a message in a person's own words: what only a model may
+    read for what it says of them (their rule, preference or profile)."""
+    return observation.kind is ObservationKind.MESSAGE and not observation.agent_authored
+
+
 class GapFill:
     """The one model call per message and the checks on what it returns."""
 
@@ -314,11 +320,7 @@ class GapFill:
 
     def wanted(self, observation: Observation, ctx: MemoryExecutionContext) -> bool:
         """A person's own message, when the model may read it."""
-        return (
-            observation.kind is ObservationKind.MESSAGE
-            and not observation.agent_authored
-            and self.assist.wants("contextual_extraction")
-        )
+        return persons_message(observation) and self.assist.wants("contextual_extraction")
 
     async def fill(
         self,
@@ -402,8 +404,9 @@ class GapFill:
         adds = [f for f in out if f.op == "add"]
         if not adds or not held or self.embedding is None:
             return out
-        repeats = await self._repeats(adds, held, self.embedding)
-        return [f for f in out if id(f) not in repeats]
+        repeats = await self._repeats([f.fact for f in adds], held, self.embedding)
+        gone = {id(adds[i]) for i in repeats}
+        return [f for f in out if id(f) not in gone]
 
     async def _entailed(self, fills: list[Fill]) -> list[Fill]:
         """``fills`` with each fact once, read by the NLI head against the message's others.
@@ -459,30 +462,49 @@ class GapFill:
         }
         return says
 
+    async def restating(
+        self, facts: Sequence[str], notes: Sequence[CanonicalMemory]
+    ) -> dict[str, CanonicalMemory]:
+        """Of ``notes``, the one each of ``facts`` says again, by fact: in the same words, or
+        as a memory that holds a fact makes the model's add of it nothing new (``_new``). For
+        a person's reading that an agent's note of their words said first: the reading is
+        theirs, and the note gives way to it."""
+        texts = [m.content for m in notes]
+        same = {
+            fact: notes[n] for fact in facts for n, t in enumerate(texts) if _norm(fact) == _norm(t)
+        }
+        rest = [f for f in facts if f not in same]
+        if not rest or not notes or self.embedding is None:
+            return same
+        repeats = await self._repeats(rest, texts, self.embedding)
+        return {**same, **{rest[i]: notes[n] for i, n in repeats.items()}}
+
     async def _repeats(
-        self, adds: list[Fill], held: list[str], embedding: EmbeddingProvider
-    ) -> set[int]:
-        """The adds that say what ``held`` says: at ``DUPLICATE_COSINE``, or closer than
-        ``NEAR_COSINE`` and entailed both ways by the NLI head."""
-        vectors = await embedding.embed_documents([f.fact for f in adds] + held)
-        facts, olds = vectors[: len(adds)], vectors[len(adds) :]
-        repeats: set[int] = set()
-        near: list[tuple[Fill, str]] = []
-        for f, v in zip(adds, facts, strict=True):
+        self, facts: list[str], held: list[str], embedding: EmbeddingProvider
+    ) -> dict[int, int]:
+        """Which of ``facts`` say what one of ``held`` says, by position (fact: held): at
+        ``DUPLICATE_COSINE``, or closer than ``NEAR_COSINE`` and entailed both ways by the
+        NLI head."""
+        vectors = await embedding.embed_documents([*facts, *held])
+        found, olds = vectors[: len(facts)], vectors[len(facts) :]
+        repeats: dict[int, int] = {}
+        near: list[tuple[int, int]] = []
+        for i, v in enumerate(found):
             cosines = [_cosine(v, o) for o in olds]
-            if max(cosines) >= DUPLICATE_COSINE:
-                repeats.add(id(f))
+            best = max(range(len(cosines)), key=cosines.__getitem__)
+            if cosines[best] >= DUPLICATE_COSINE:
+                repeats[i] = best
             else:
-                near += [(f, t) for t, c in zip(held, cosines, strict=True) if c >= NEAR_COSINE]
+                near += [(i, n) for n, c in enumerate(cosines) if c >= NEAR_COSINE]
         if not near or self.nli is None:
             return repeats
         scores = await self.nli.entail_groups(
-            [g for f, t in near for g in (([f.fact], t), ([t], f.fact))]
+            [g for i, n in near for g in (([facts[i]], held[n]), ([held[n]], facts[i]))]
         )
-        for n, (f, _) in enumerate(near):
-            there, back = scores[2 * n][0], scores[2 * n + 1][0]
+        for k, (i, n) in enumerate(near):
+            there, back = scores[2 * k][0], scores[2 * k + 1][0]
             if min(there.entailment, back.entailment) >= SAME_ENTAILMENT:
-                repeats.add(id(f))
+                repeats.setdefault(i, n)
         return repeats
 
 

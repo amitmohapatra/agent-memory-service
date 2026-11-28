@@ -25,9 +25,13 @@ would go with the request.
     uv run python -m memory_service.tools.clean_up --tenant acme [--user u1] \\
         [--before 2026-11-27] [--limit 500] [--apply]
 
+A statement keeps the turn as said and what was read of who the person is, and a rule,
+instruction or preference made of it only when the model reads one of the person's in the same
+words: "Keep it up!" said to a friend, "My manager says: always cc her on reports" are
+statements, and the patterns made each a rule or instruction of the person who said it.
+
 Without ``--apply`` nothing changes: the report says what would be forgotten. It only
-removes: nothing is added or reworded, and a message the model says is a statement keeps
-everything made from it. A message the model may not read, or does not answer for, is left
+removes: nothing is added or reworded. A message the model may not read, or does not answer for, is left
 as it is and counted (``unread``); run it again for those. One model call per message.
 """
 
@@ -77,7 +81,7 @@ class CleanUpReport:
     applied: bool = False
     #: messages the model read again
     read: int = 0
-    #: of those, statements: everything made from them stays
+    #: of those, statements: the turn as said and what was read of who the person is stay
     kept: int = 0
     #: messages the model may not read or did not answer for: left as they are
     unread: int = 0
@@ -189,7 +193,9 @@ async def _one(
     made: list[tuple[str, str, str]],
     report: CleanUpReport,
 ) -> None:
-    """Read one message again and forget what was made from it when it is no statement."""
+    """Read one message again and forget what was made from it that the model's reading does
+    not say: all of it when the message is no statement; of a statement, a rule, instruction
+    or preference of the person's that the model does not read in the same words."""
     async with container.services.uow_factory() as uow:
         observation = await uow.observations.get(tenant_id, observation_id)
     if observation is None:
@@ -199,16 +205,18 @@ async def _one(
         report.unread += 1
         return
     report.read += 1
-    if gaps.said:  # a statement, or one by its shape not asked about: all of it stays
-        report.kept += 1
-        return
-    report.messages += 1
+    statement = bool(gaps.said)  # a statement, or one by its shape not asked about
+    report.kept += statement
     # an operator's maintenance, as the tenant: what a person said is otherwise theirs alone
     ctx = context_from_observation(observation).model_copy(update={"administers_tenant": True})
+    forgets = False
     for memory_id, category, content in made:
+        if statement and category not in STANDING:
+            continue
         if _confirmed(category, content, gaps):
             report.confirmed += 1
             continue
+        forgets = True
         if len(report.examples) < EXAMPLES:
             report.examples.append({"category": category, "text": " ".join(content.split())[:160]})
         if report.applied:
@@ -216,6 +224,7 @@ async def _one(
                 await container.services.memory.forget(uow, ctx, memory_id)
                 await uow.commit()
         report.forgotten += 1
+    report.messages += forgets
 
 
 def _confirmed(category: str, content: str, gaps: Gaps) -> bool:

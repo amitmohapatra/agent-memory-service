@@ -15,6 +15,7 @@ from memory_service.modules.memory.gapfill import GapFill
 from memory_service.tools.clean_up import clean_up
 from tests.integration.test_memory import _memories
 from tests.integration.test_statements_follow_the_user import _chat, _say
+from tests.support_llm import as_the_patterns_stored
 
 pytestmark = pytest.mark.integration
 
@@ -69,10 +70,16 @@ def _rule(sentence: str) -> dict[str, Any]:
     }
 
 
+async def _stored_by_the_patterns(container, uow_factory, chat, *messages: str) -> None:
+    with as_the_patterns_stored(container):
+        for said in messages:
+            await _say(container, uow_factory, chat, said)
+
+
 async def _stored_without_a_model(container, uow_factory, user: str = "u1") -> None:
-    chat = _chat(user)
-    for said in (OWN_RULE, BRAND, PASTED, FOR_NOW):
-        await _say(container, uow_factory, chat, said)
+    await _stored_by_the_patterns(
+        container, uow_factory, _chat(user), OWN_RULE, BRAND, PASTED, FOR_NOW
+    )
 
 
 async def _texts(container, uow_factory, user: str = "u1") -> list[str]:
@@ -97,7 +104,7 @@ async def test_what_was_made_from_a_message_that_is_no_statement_is_forgotten(
     listed = await _rules(container)
     assert "delete allocations" in listed and "ATA is 0" not in listed
 
-    reader = Reader(save_this_skill="material", for_now="request")
+    reader = Reader(OWN_RULE, save_this_skill="material", for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
 
     # without apply: a report, and nothing changed
@@ -133,9 +140,7 @@ async def test_a_rule_the_model_reads_from_a_request_stays_and_the_request_goes(
     rule = "From now on always answer stock questions as a table."
     quoted = "Never create, update, or delete allocations."
     asked = f"Show me the top 20 stores by sales. {rule}"
-    chat = _chat()
-    for said in (asked, PASTED):
-        await _say(container, uow_factory, chat, said)
+    await _stored_by_the_patterns(container, uow_factory, _chat(), asked, PASTED)
     before = await _texts(container, uow_factory)
     assert rule in before and asked in before and quoted in before
 
@@ -158,7 +163,7 @@ async def test_a_message_the_model_does_not_answer_for_is_left_as_it_is(
 ) -> None:
     await _stored_without_a_model(container, uow_factory)
     before = await _texts(container, uow_factory)
-    silent = Reader(save_this_skill=None, for_now="request")
+    silent = Reader(OWN_RULE, save_this_skill=None, for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(silent)  # type: ignore[arg-type]
     report = await clean_up(container, tenant_id="acme", apply=True)
     await container.tasks.drain()
@@ -179,7 +184,7 @@ async def test_no_model_allowed_reads_nothing_and_forgets_nothing(container, uow
 async def test_one_users_messages_alone_and_at_most_so_many(container, uow_factory) -> None:
     await _stored_without_a_model(container, uow_factory, "u1")
     await _stored_without_a_model(container, uow_factory, "u2")
-    reader = Reader(save_this_skill="material", for_now="request")
+    reader = Reader(OWN_RULE, save_this_skill="material", for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
     theirs = await _texts(container, uow_factory, "u2")
     report = await clean_up(container, tenant_id="acme", user_id="u1", apply=True)
@@ -191,3 +196,38 @@ async def test_one_users_messages_alone_and_at_most_so_many(container, uow_facto
     limited = await clean_up(container, tenant_id="acme", user_id="u2", limit=1)
     assert limited.read + limited.unread == 1
     assert (await clean_up(container, tenant_id="other")).read == 0
+
+
+async def test_a_rule_the_patterns_read_into_a_statement_goes_unless_the_model_reads_it(
+    container, uow_factory
+) -> None:
+    """A statement keeps the turn as said; a rule or instruction the patterns made of it stays
+    only when the model reads the person's own in the same words. "Keep it up!" said to a
+    friend and a manager's rule are statements, and the patterns made each the speaker's. The
+    patterns kept no turn beside a reading in the same words, so the message is then held by
+    its conversation alone: the clean-up only removes."""
+    cheer, managers = "Keep it up!", "My manager says: always cc her on reports."
+    chat = _chat()
+    await _stored_by_the_patterns(container, uow_factory, chat, OWN_RULE, cheer, managers)
+    made = {
+        (m.system_metadata.get("category"), m.content)
+        for m in await _memories(uow_factory, chat, container)
+    }
+    assert {("instruction", cheer), ("rule", managers)} <= made, "as the patterns stored it"
+    reader = Reader(OWN_RULE)
+    container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
+    dry = await clean_up(container, tenant_id="acme")
+    assert (dry.read, dry.kept, dry.messages, dry.forgotten) == (3, 3, 2, 2)
+    assert {e["category"] for e in dry.examples} == {"rule", "instruction"}
+    done = await clean_up(container, tenant_id="acme", apply=True)
+    await container.tasks.drain()
+    await container.tasks.drain()
+    assert done.forgotten == 2
+    held = await _memories(uow_factory, chat, container)
+    wishes = [
+        m.content for m in held if m.system_metadata.get("category") in ("rule", "instruction")
+    ]
+    assert wishes == [OWN_RULE], wishes
+    async with uow_factory() as uow:
+        thread = await uow.messages.list_thread("acme", chat.thread_id)
+    assert {cheer, managers} <= {m.content for m in thread}, "the conversation keeps them"

@@ -19,6 +19,7 @@ from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.enums import MessageKind, MessageRole
 from memory_service.domain.ids import new_id
 from memory_service.modules.jobs.registry import register_handlers
+from tests.support_llm import as_the_patterns_stored, reads
 
 pytestmark = pytest.mark.integration
 
@@ -152,6 +153,7 @@ async def test_forgetting_a_fact_read_from_the_users_words_asks_first(
     from memory_service.domain.errors import ScopeDenied  # noqa: PLC0415
 
     ctx = _ctx(agent_id="plansmart", agent_run_id=new_id("agent_run"))
+    reads(container, preferences=[PREFERENCE])
     await _say(container, uow_factory, ctx, PREFERENCE, role=MessageRole.USER)
     readings = await _readings(container, uow_factory, ctx, "one-sentence")
     assert readings and all(m.owner_principal == "agent:u1/plansmart" for m in readings)
@@ -228,7 +230,8 @@ async def test_a_reading_stored_before_its_origin_was_recorded_is_backfilled(
     from tests.conftest import DB_URL  # noqa: PLC0415
 
     ctx = _ctx(agent_id="plansmart", agent_run_id=new_id("agent_run"))
-    await _say(container, uow_factory, ctx, PREFERENCE, role=MessageRole.USER)
+    with as_the_patterns_stored(container):
+        await _say(container, uow_factory, ctx, PREFERENCE, role=MessageRole.USER)
     async with uow_factory() as uow:
         await container.services["memory"].remember(
             uow,

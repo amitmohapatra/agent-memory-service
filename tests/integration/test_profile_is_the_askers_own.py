@@ -10,6 +10,7 @@ import pytest
 from memory_service.domain.enums import Visibility
 from memory_service.domain.observation import ProcessingHints
 from tests.integration.test_memory import U1, U2, _observe
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -24,6 +25,7 @@ def _listed(bundle) -> str:
 
 
 async def test_a_rule_another_person_shared_is_not_the_askers(container, uow_factory) -> None:
+    reads(container, rules=[RULE])
     await _observe(
         container, uow_factory, U1, RULE, hints=ProcessingHints(visibility=Visibility.TENANT)
     )

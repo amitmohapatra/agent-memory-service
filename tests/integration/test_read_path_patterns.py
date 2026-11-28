@@ -12,6 +12,7 @@ import pytest
 from memory_service.domain.enums import Visibility
 from memory_service.domain.observation import ProcessingHints
 from tests.integration.test_statements_follow_the_user import _chat, _context, _say
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -133,6 +134,7 @@ COLUMNS = ("Item", "Branch", "Count", "Value", "Owner", "Status")
 @pytest.mark.parametrize("lang", sorted(FORMAT))
 async def test_a_format_rule_comes_back_whole_in_a_new_chat(container, uow_factory, lang):
     rule, asked = FORMAT[lang]
+    reads(container, rules=[rule])
     await _say(container, uow_factory, _chat(), rule)
     rules = _rules(await _context(container, _chat(), asked))
     assert all(column in rules for column in COLUMNS), rules
@@ -167,6 +169,7 @@ async def test_a_guardrail_is_in_the_context_of_a_request_it_constrains(
     container, uow_factory, lang
 ):
     rule, asked = GUARD[lang]
+    reads(container, rules=[rule])
     await _say(container, uow_factory, _chat(), rule)
     await _say(container, uow_factory, _chat(), "Branch 7 opens at 8 am.")
     assert rule.split()[1][:4].lower() in _rules(await _context(container, _chat(), asked)).lower()
@@ -176,6 +179,7 @@ async def test_a_lasting_preference_with_a_guardrail_reaches_a_later_new_chat(
     container, uow_factory
 ):
     said = "From now on, permanently prefer depot DP-22, and never finalize an order without my approval."
+    reads(container, rules=[said])
     await _say(container, uow_factory, _chat(), said)
     for n in range(5):
         await _say(container, uow_factory, _chat(), f"Branch {n} opens at {n + 7} am.")
@@ -185,15 +189,15 @@ async def test_a_lasting_preference_with_a_guardrail_reaches_a_later_new_chat(
 
 
 async def test_a_later_rule_supersedes_and_a_rule_keeps_its_exception(container, uow_factory):
-    await _say(container, uow_factory, _chat(), "Always answer weekly reports as a list.")
-    await _say(
-        container,
-        uow_factory,
-        _chat(),
-        "From now on, always answer weekly reports as a table, unless I type: prose please.",
-    )
+    earlier = "Always answer weekly reports as a list."
+    later = "From now on, always answer weekly reports as a table, unless I type: prose please."
+    reads(container, rules=[earlier, later])
+    await _say(container, uow_factory, _chat(), earlier)
+    await _say(container, uow_factory, _chat(), later)
     rules = _rules(await _context(container, _chat(), "Prepare the weekly report for branch 7."))
-    assert "table" in rules and "unless I type: prose please" in rules and "as a list" not in rules
+    # the earlier rule is said only as the one the later replaced (``standing._superseded``)
+    now = "\n".join(line.split("earlier:")[0] for line in rules.splitlines())
+    assert "table" in now and "unless I type: prose please" in now and "as a list" not in now
 
 
 # ------------------------------------------------------------------ one word, two things
