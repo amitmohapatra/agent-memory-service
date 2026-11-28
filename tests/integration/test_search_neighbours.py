@@ -90,27 +90,34 @@ async def test_a_found_turn_names_who_said_it(container, uow_factory) -> None:
     assert turn["speaker"] == U1.user_id, turn
 
 
-async def test_a_search_without_k_returns_what_a_context_would_carry(
+async def test_a_search_without_k_returns_the_best_page_and_pages_on(
     container, uow_factory
 ) -> None:
-    """Without ``k`` a search returns what memory ranks for the request, as deep as a context
-    would carry it - not eight items. An agent searching on demand saw 20 lines in two
-    searches where the pushed context carried a hundred, and found every piece of a
-    many-part answer half as often."""
+    """Without ``k`` a search returns the best page of what memory ranks (``SEARCH_K``), each
+    turn with the turns around it; ``offset`` reads the next page of the same search, and
+    ``k`` widens it. A search that returned everything ranked (a hundred items, some 5,700
+    tokens a search) was a second copy of the pushed context: on LoCoMo an agent searching on
+    demand got every gold turn back for 91% of questions and still answered 3 points under
+    the pushed context, reading twice its tokens; the best 20 of its own searches held every
+    gold turn for 85%."""
     from memory_service.domain.enums import Visibility
     from memory_service.domain.observation import ProcessingHints
+    from memory_service.modules.agent_tools.service import SEARCH_K
     from tests.integration.test_memory import U1, _observe
 
     shared = ProcessingHints(visibility=Visibility.TENANT)
-    for n in range(30):
+    for n in range(SEARCH_K + 10):
         await _observe(
             container, uow_factory, U1, f"Trip note {n}: we hiked trail number {n}.", hints=shared
         )
     tools = container.services["agent_tools"]
     narrowed = await tools.call(U1, "memory_search", {"query": "hiking trips", "k": 5})
-    whole = await tools.call(U1, "memory_search", {"query": "hiking trips"})
-    assert len(narrowed) == 5
-    assert len([i for i in whole if "Trip note" in i["text"]]) >= 25, len(whole)
+    first = await tools.call(U1, "memory_search", {"query": "hiking trips"})
+    after = await tools.call(U1, "memory_search", {"query": "hiking trips", "offset": SEARCH_K})
+    wide = await tools.call(U1, "memory_search", {"query": "hiking trips", "k": SEARCH_K + 10})
+    assert len(narrowed) == 5 and len(first) == SEARCH_K
+    assert after and not {i["id"] for i in after} & {i["id"] for i in first}
+    assert len([i for i in wide if "Trip note" in i["text"]]) >= SEARCH_K + 5, len(wide)
 
 
 async def test_a_found_turn_says_the_dates_it_names(container, uow_factory) -> None:

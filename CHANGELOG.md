@@ -7,6 +7,17 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Changed (service): `memory_search` returns the best page, and pages on (`offset`)
+
+- **Without `k`, the best 20** (each turn with the turns around it), not everything ranked:
+  `offset` reads the next page of the same search, and `k` (up to 100) widens it; the tool
+  says a full page means there is more. A search returned a hundred items, some 5,700 tokens,
+  a second copy of the pushed context: replaying an on-demand agent's own searches on LoCoMo
+  (conversations 0-1, the model's store), every gold turn came back for 91% of questions and
+  the answers were still 3 points under push, reading twice its tokens; its best 20 held every
+  gold turn for 85%. On the 57 questions where the arms disagreed, on demand went from 37 to
+  41 right reading 18,400 tokens a question instead of 29,100 (push: 44, 16,000).
+
 ### Added (service, SDK 0.6.16): a context of the most related few (`recall: "related"`)
 
 - **`recall` takes `"related"`** beside `true` (everything ranked) and `false` (nothing
