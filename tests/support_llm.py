@@ -156,3 +156,80 @@ def bound_to(
         models=dict(models or {}),
     )
     return bind(ModelBinding(ModelIdentity(tenant_id, principal_id), access))
+
+
+class Reads:
+    """The model reading a person's messages, scripted: where a message says one of ``rules``
+    it reads it as the speaker's lasting rule, one of ``preferences`` as their preference, in
+    the words they gave it (as the reader is asked to); any other message is a statement it
+    reads nothing more from. With no model, no message is a rule or a preference of the
+    person's (``ObservationPipeline._unread``): a test of what a rule does once held gets it
+    the way a deployment does."""
+
+    def __init__(self, rules: Sequence[str] = (), preferences: Sequence[str] = ()) -> None:
+        self.said = [(r, "rule") for r in rules] + [(p, "preference") for p in preferences]
+
+    def wants(self, use: str) -> bool:
+        return True
+
+    async def structured(self, use: str, *, user: str, **_: Any) -> dict[str, Any]:
+        message = json.loads(user)["message"]
+        return {
+            "kind": "statement",
+            "ops": [read(s, kind) for s, kind in self.said if s in message],
+        }
+
+
+def read(sentence: str, kind: str, *, until: str = "") -> dict[str, Any]:
+    """One op of the reader's answer: ``sentence`` read as ``kind``, quoting itself."""
+    return {
+        "op": "add",
+        "fact": sentence,
+        "quote": sentence,
+        "type": kind,
+        "subject": "",
+        "date": "",
+        "until": until,
+        "confidence": 0.9,
+        "target": 0,
+    }
+
+
+def reads(container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = ()) -> Reads:
+    """Give ``container``'s pipeline the scripted reader of ``rules`` and ``preferences``."""
+    from memory_service.modules.memory.gapfill import GapFill
+
+    reader = Reads(rules, preferences)
+    container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
+    return reader
+
+
+@contextmanager
+def reading(
+    container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = ()
+) -> Iterator[Reads]:
+    """``reads`` for the messages said inside the block only; the pipeline reads as before
+    after it (a test whose other messages are what the deployment without a model keeps)."""
+    pipeline = container.services["observation_pipeline"]
+    before = pipeline.gapfill
+    try:
+        yield reads(container, rules, preferences)
+    finally:
+        pipeline.gapfill = before
+
+
+@contextmanager
+def as_the_patterns_stored(container: Any) -> Iterator[None]:
+    """The pipeline as it read a message with no model before the word patterns could no
+    longer make one a rule or preference of the person's: a store kept from then (what the
+    clean-up of ADR 0050 is for)."""
+    pipeline = container.services["observation_pipeline"]
+
+    async def read(observation: Any, ctx: Any) -> list[Any]:
+        return list(await pipeline.provider.extract(observation, ctx))
+
+    pipeline._unread = read
+    try:
+        yield
+    finally:
+        del pipeline._unread

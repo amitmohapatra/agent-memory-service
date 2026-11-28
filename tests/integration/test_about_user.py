@@ -14,6 +14,7 @@ from memory_service.domain.enums import Lifetime, MemoryType, MessageRole, Visib
 from tests.integration.test_memory import _memories
 from tests.integration.test_replacement_across_conversations import _scripted
 from tests.integration.test_statements_follow_the_user import _chat, _say
+from tests.support_llm import reading
 
 pytestmark = pytest.mark.integration
 
@@ -287,12 +288,13 @@ async def _works_at_a_retailer(container, uow_factory) -> None:
     """One person's first conversation: who they are, six rules, a preference and seventeen
     things about their own work; the ``user`` block refreshed as the nightly job does."""
     first = _chat()
-    for said in (
-        *WHO_THEY_ARE,
-        *RULES,
-        "I prefer to see sell-through before margin in any weekly report.",
-        *LONG_SELF_DESCRIPTIONS,
-    ):
+    preference = "I prefer to see sell-through before margin in any weekly report."
+    for said in WHO_THEY_ARE:
+        await _say(container, uow_factory, first, said)
+    with reading(container, rules=RULES, preferences=[preference]):
+        for said in (*RULES, preference):
+            await _say(container, uow_factory, first, said)
+    for said in LONG_SELF_DESCRIPTIONS:
         await _say(container, uow_factory, first, said)
     await container.services["profile"].refresh_user("acme", "u1")
 

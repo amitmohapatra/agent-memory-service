@@ -12,7 +12,7 @@ from memory_service.domain.errors import Conflict
 from memory_service.domain.revisions import RevisionKind
 from memory_service.modules.conversation.summary import SUMMARY_EVERY, ThreadSummaries
 from memory_service.modules.profile.service import ProfileService
-from tests.support_llm import MODEL, mocked_gateway
+from tests.support_llm import MODEL, mocked_gateway, reads
 
 pytestmark = pytest.mark.integration
 
@@ -140,6 +140,7 @@ async def test_a_standing_rule_said_in_conversation_is_kept_and_not_pinned_in_th
     from memory_service.modules.jobs.registry import register_handlers  # noqa: PLC0415
 
     register_handlers(container)
+    reads(container, rules=["Never suggest recipes with cilantro."])
     for said in ("Never suggest recipes with cilantro.", "Do not invent a sales number."):
         async with uow_factory() as uow:
             await submit_observation(uow, ANN, content=said)

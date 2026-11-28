@@ -14,7 +14,7 @@ import pytest
 
 from memory_service.modules.context.check import CHECKED, LATE, NOTE, USE
 from tests.integration.test_statements_follow_the_user import _chat, _say
-from tests.support_llm import mocked_gateway
+from tests.support_llm import as_the_patterns_stored, mocked_gateway, reading
 
 pytestmark = pytest.mark.integration
 
@@ -57,7 +57,10 @@ async def _told(container, uow_factory) -> None:
     """What the person said in an earlier conversation: two rules, two things about their
     work, the answer to the question and something else."""
     earlier = _chat()
-    for said in (TABLE, HOLIDAY, LAPTOPS, BOOKS, SHORT, DENTIST):
+    with reading(container, rules=[TABLE, HOLIDAY]):
+        for said in (TABLE, HOLIDAY):
+            await _say(container, uow_factory, earlier, said)
+    for said in (LAPTOPS, BOOKS, SHORT, DENTIST):
         await _say(container, uow_factory, earlier, said)
 
 
@@ -139,8 +142,9 @@ async def test_a_pasted_skill_goes_whole_with_the_rule_the_person_gave_left_in_p
         "allocations without changing them.\nNever create, update, or delete allocations. "
         "Always tell the user which plan you read."
     )
-    for said in ("Never create an allocation when ATA is 0.", pasted):
-        await _say(container, uow_factory, earlier, said)
+    with as_the_patterns_stored(container):
+        for said in ("Never create an allocation when ATA is 0.", pasted):
+            await _say(container, uow_factory, earlier, said)
     await container.services["profile"].refresh_user("acme", "u1")
     ask = "Create an allocation for the tote at store 12."
     plain = await _read(container, Judge(allowed=False), ask)

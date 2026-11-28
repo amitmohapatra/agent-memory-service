@@ -28,6 +28,22 @@ each entry says which one moved. Decisions behind each change are in the
   conversation).
 - SDK: `context(recall="related")`; `Recall` names the three choices.
 
+### Changed (service): a person's preferences hold only what they stated (ADR 0053)
+
+- **With no model, a person's message is no rule, instruction or preference of theirs.**
+  Where the word patterns read one, the message is kept as said instead, and still answers a
+  question its words bear on. A pasted policy ("Never share prices with customers"), "My
+  manager says: always cc her on reports", "Keep it up!" said to a friend and "Call me when
+  the report is ready" (a name preference) each became the typist's own.
+- **An agent's note never stands in for the person's words.** The model reading a person's
+  message is shown their own memories, not an agent's `memory_remember` notes, and a reading
+  that says what such a note says closes it. "For this week only, no Acme orders" noted by
+  the agent first was kept only as the note, with no end (measured with Haiku); it is now the
+  person's rule, ending with the week.
+- **The clean-up (`tools/clean_up.py`) reads a statement's pattern rules too**: a rule,
+  instruction or preference the patterns made of a statement stays only when the model reads
+  the person's own in the same words. On a statement it forgot nothing before.
+
 ### Changed (service): a context says how to read what it shows
 
 - **A legend before the memories** ("How to read memory"): what each handle is (`[m1]` a

@@ -52,6 +52,7 @@ from memory_service.modules.memory.gapfill import (
     SOURCE_FACT,
     GapFill,
     Turn,
+    persons_message,
     worth_asking,
 )
 from memory_service.modules.memory.gapfill import TYPES as GAP_TYPES
@@ -66,6 +67,7 @@ from memory_service.modules.memory.referred import referred_turn
 from memory_service.modules.memory.replacement import CrossConversationReplacement
 from memory_service.modules.memory.restatement import restate
 from memory_service.modules.memory.revisions import bump_memory_revisions
+from memory_service.modules.memory.statements import RULE_KINDS
 from memory_service.modules.memory.subjects import SubjectMatcher
 from memory_service.modules.memory.temporal import dated_mentions
 from memory_service.observability.logging import get_logger
@@ -369,6 +371,19 @@ def _told(observation: Observation) -> bool:
 
 #: What only a person's own words make: their rules, preferences and who they are.
 PERSONS: Final = frozenset({"rule", "instruction", "preference", "attribute"})
+#: Of those, how the person wants things done: only a model may read one in their words.
+WISHES: Final = frozenset({"rule", "instruction", "preference"})
+
+
+def _wish(candidate: MemoryCandidate) -> bool:
+    """Whether ``candidate`` says how its speaker wants things done (``WISHES``), or is a turn
+    marked as one (``context.standing.is_rule``'s marks: a rule's kind, a standing
+    instruction)."""
+    return (
+        candidate.category in WISHES
+        or candidate.standing_instruction
+        or candidate.statement_kind in RULE_KINDS
+    )
 
 
 def _as_record(candidate: MemoryCandidate, observation: Observation) -> MemoryCandidate:
@@ -434,6 +449,20 @@ def said_by_a_person(memory: CanonicalMemory) -> bool:
     )
 
 
+def noted_by_agent(memory: CanonicalMemory) -> bool:
+    """Whether ``memory`` is an agent's own note (``memory_remember``): written by an agent,
+    neither a person's words nor read out of them (``said_by_a_person``). It is not what the
+    person said, so it never stands in for their words."""
+    return memory.owner_principal.startswith("agent:") and not said_by_a_person(memory)
+
+
+def _apart(pool: list[CanonicalMemory]) -> tuple[list[CanonicalMemory], list[CanonicalMemory]]:
+    """``pool`` as what the person said (or was read from their words) and an agent's notes
+    (``noted_by_agent``): the model is shown the first, the second give way to a reading."""
+    notes = [m for m in pool if noted_by_agent(m)]
+    return [m for m in pool if m not in notes], notes
+
+
 def _made_from(memory: CanonicalMemory, observation: Observation) -> bool:
     """Whether ``memory`` rests on ``observation``'s message."""
     message = observation.message_id
@@ -468,7 +497,7 @@ class Gaps:
     """What the model read from one message (``gapfill``): each candidate with the memory it
     claims to update or contradict, the memories it was shown, and the message as it was said
     (``said``), which is kept beside the reading. With no ``said`` the model did not read the
-    message: the patterns did."""
+    message."""
 
     fills: list[tuple[MemoryCandidate, CanonicalMemory | None]] = field(default_factory=list)
     known: list[CanonicalMemory] = field(default_factory=list)
@@ -477,6 +506,9 @@ class Gaps:
     quotes: list[str] = field(default_factory=list)
     #: kept as said because the model never answered (``KEPT_UNREAD``)
     unread: bool = False
+    #: an agent's note each reading says again, by the reading's normalized hash: the note
+    #: gives way to the person's own words (``ObservationPipeline._give_way``)
+    noted: dict[str, CanonicalMemory] = field(default_factory=dict)
 
     def kept(self, read: list[MemoryCandidate]) -> list[MemoryCandidate]:
         """The message's candidates: the turn as said and ``read``, the model's reading of it
@@ -590,6 +622,7 @@ class ObservationPipeline:
                     )
                     affected |= await self._replace_earlier(uow, ctx, observation, affected, since)
                     affected |= await self._settle(uow, ctx, gaps, affected, since)
+                    affected |= await self._give_way(uow, ctx, gaps, affected, since)
                     if affected:
                         await uow.enqueue(
                             JobSpec(
@@ -667,20 +700,42 @@ class ObservationPipeline:
         unread: int = 0,
     ) -> tuple[Gaps, list[MemoryCandidate]] | None:
         """What ``observation`` teaches, classified: the model's reading of it beside the
-        message as said, where a model is allowed to read it (``_read``); the patterns'
-        otherwise. ``None`` when the model did not answer and the message is put off
-        (``_later``): ``unread`` counts the times it has not, and after ``LATER`` of them the
-        message is kept as said, unread."""
+        message as said, where a model is allowed to read it (``_read``); otherwise what is
+        kept with no model reading it (``_unread``). ``None`` when the model did not answer
+        and the message is put off (``_later``): ``unread`` counts the times it has not, and
+        after ``LATER`` of them the message is kept as said, unread."""
         try:
             gaps = await self._read(observation, ctx, prior, last=unread >= len(LATER))
         except _UnansweredError:
             await self._later(observation, unread)
             return None
         if gaps is None:
-            read = await self.provider.extract(observation, ctx)
-            return Gaps(), await self._classified(read, observation, ctx)
+            return Gaps(), await self._classified(
+                await self._unread(observation, ctx), observation, ctx
+            )
         fills = [c for c, _ in gaps.fills]
         return gaps, gaps.kept(await self._classified(fills, observation, ctx))
+
+    async def _unread(
+        self, observation: Observation, ctx: MemoryExecutionContext
+    ) -> list[MemoryCandidate]:
+        """What is kept of ``observation`` when no model reads it: what the provider reads,
+        but a person's message is no rule, instruction or preference of theirs - whether it
+        gives one is a model's call (``gapfill``), and no word pattern makes it. Patterns
+        filed a pasted "Never share prices with customers", "My manager says: always cc her"
+        and "Keep it up!" said to someone else as the rules of the person who said them. Such
+        a message is kept as said instead (the provider's ``said``), with what else was read
+        from it; a message that reads as none is kept as read."""
+        read = list(await self.provider.extract(observation, ctx))
+        said = getattr(self.provider, "said", None)
+        if said is None or not persons_message(observation) or not any(map(_wish, read)):
+            return read
+        described = any(c.self_description for c in read if c.category == VERBATIM_TURN)
+        turns = [
+            t.model_copy(update={"self_description": described})
+            for t in await said(observation, ctx)
+        ]
+        return [*turns, *(c for c in read if c.category != VERBATIM_TURN and not _wish(c))]
 
     async def _later(self, observation: Observation, unread: int) -> None:
         """Read ``observation`` again in ``LATER[unread]`` seconds: its model did not answer.
@@ -733,12 +788,12 @@ class ObservationPipeline:
         last: bool = False,
         again: bool = False,
     ) -> Gaps | None:
-        """What the model reads from a person's message, asked before any pattern reads it
-        (``gapfill``): each candidate with the memory it claims to update or contradict, if
-        any, the memories it was shown, and the message as said when it is kept (a
+        """What the model reads from a person's message (``gapfill``): each candidate with
+        the memory it claims to update or contradict, if any, the memories it was shown, and
+        the message as said when it is kept (a
         statement: ``gapfill.KINDS``). ``None`` when the message is not the model's to read -
         no model allowed for it, a provider that keeps no turn as said, nothing said (only
-        questions) - and the patterns read it, as they do without a model.
+        questions) - and it is kept as no model read it (``_unread``).
 
         Where a model is allowed, no pattern stands in for it: a message by its shape not
         asked about is kept as said with nothing read; one the model does not answer for
@@ -758,7 +813,8 @@ class ObservationPipeline:
             if not worth_asking(split_sentences(observation.content), recent, speaker):
                 return Gaps(said=turns)
             pool = await self._pool(uow, ctx, turn, None if not again else observation)
-        known = await self.gapfill.nearest(observation.content, pool)
+        own, notes = _apart(pool)
+        known = await self.gapfill.nearest(observation.content, own)
         read = await self.gapfill.fill(
             ctx.tenant_id,
             message=observation.content.strip(),
@@ -782,7 +838,25 @@ class ObservationPipeline:
             )
             for f in read.fills
         ]
-        return Gaps(fills, known, turns if read.kept else [], [f.quote for f in read.fills])
+        return Gaps(
+            fills,
+            known,
+            turns if read.kept else [],
+            [f.quote for f in read.fills],
+            noted=await self._noted(fills, notes),
+        )
+
+    async def _noted(
+        self,
+        fills: list[tuple[MemoryCandidate, CanonicalMemory | None]],
+        notes: list[CanonicalMemory],
+    ) -> dict[str, CanonicalMemory]:
+        """The agent's note each reading of the speaker in ``fills`` says again, by the
+        reading's normalized hash (``Gaps.noted``)."""
+        assert self.gapfill is not None
+        readings = [c.content for c, _ in fills if c.category != SOURCE_FACT]
+        restated = await self.gapfill.restating(readings, notes)
+        return {normalized_hash(fact): note for fact, note in restated.items()}
 
     @staticmethod
     async def _pool(
@@ -881,6 +955,32 @@ class ObservationPipeline:
             memory_replacement_skipped_total.inc()
             log.warning("memory.replacement_skipped", error=type(exc).__name__, reason=str(exc))
         return changed
+
+    @staticmethod
+    async def _give_way(
+        uow: UnitOfWork,
+        ctx: MemoryExecutionContext,
+        gaps: Gaps,
+        affected: set[str],
+        since: datetime,
+    ) -> set[str]:
+        """An agent's note of what the person says gives way to the person's own reading of
+        it (``Gaps.noted``): the reading closes the note, so the statement is held once, as
+        the person's, with the end they gave it. Shown the note, the model read the person's
+        words as "already held", and a "for this week only" lived on as a note with no end."""
+        if not gaps.noted:
+            return set()
+        now = datetime.now(UTC)
+        closed: set[str] = set()
+        for new in await uow.memories.get_many(ctx.tenant_id, sorted(affected)):
+            note = gaps.noted.get(new.normalized_hash)
+            if note is None or new.created_at < since or note.memory_id in closed:
+                continue
+            supersede(note, new, now=now)
+            await uow.memories.update(note)
+            await uow.memories.update(new)
+            closed |= {note.memory_id, new.memory_id}
+        return closed
 
     async def _replace_earlier(
         self,

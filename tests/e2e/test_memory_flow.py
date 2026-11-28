@@ -52,7 +52,9 @@ def test_messages_and_events_become_memories(client) -> None:
         "memories"
     ]
     by_pred = {m["predicate"]: m for m in mems}
-    assert {"timezone", "prefers", "decided"} <= set(by_pred)
+    # with no model, how the person wants things done is kept as said, not read into a
+    # preference (ADR 0053)
+    assert {"timezone", "decided"} <= set(by_pred) and "prefers" not in by_pred
     tz = by_pred["timezone"]
     assert tz["memory_type"] == "USER" and tz["visibility"] == "USER"
     assert tz["temporal_status"] == "CURRENT" and tz["evidence"][0]["source_type"] == "message"
@@ -143,16 +145,14 @@ async def test_sdk_remember_recall_forget(app, client) -> None:
     await ctx.remember("Always answer in British English.", memory_type="PREFERENCE")
     items = await ctx.search("favourite editor", kinds=["memory"], limit=5)
     assert items and any("neovim" in i.text for i in items)
-    # The preference extracted from the turn has the turn's very words, and a search returns
-    # one of two equal texts from one source turn (engine._dedup): which of the two ranks
-    # first is the ranking's business, not this flow's. The typed memory is listed.
-    prefs = (await ctx.advanced.memories.page(memory_types=["PREFERENCE"])).items
-    got = next(m for m in prefs if "neovim" in m.content)
-    assert got.memory_type == "PREFERENCE"
+    # with no model, the favourite is kept as said, not read into a preference (ADR 0053);
+    # what was stored is listed, and forgotten by its id
+    held = (await ctx.advanced.memories.page()).items
+    got = next(m for m in held if "neovim" in m.content)
+    assert got.memory_type != "PREFERENCE"
     assert got.visibility == "USER" and got.lifetime == "LONG_TERM"
     fav = got.memory_id
     await ctx.forget(fav)
-    # by id: the verbatim turn the fact was read out of may still say it (see above)
     assert fav not in {i.id for i in await ctx.search("favourite editor", kinds=["memory"])}
     assert fav not in {m.memory_id for m in (await ctx.advanced.memories.page()).items}
     bundle = await ctx.context("how should I phrase the answer?", format="full")

@@ -512,3 +512,63 @@ def test_the_day_said_is_a_period_still_running():
     assert gapfill._until("  ", SAID) is None
     assert gapfill._until("2026-09-30", SAID) is gapfill._PAST
     assert "until" in gapfill.SCHEMA["properties"]["ops"]["items"]["required"]
+
+
+class _Vectors:
+    """An encoder that reads texts as the vectors given; any other text is unrelated to
+    every text (a dimension of its own)."""
+
+    def __init__(self, vectors: dict[str, list[float]]) -> None:
+        self.vectors = vectors
+        self.others: list[str] = []
+
+    def fingerprint(self) -> str:
+        return "frozen-vectors"
+
+    def _vector(self, text: str) -> list[float]:
+        if text in self.vectors:
+            return [*self.vectors[text], *([0.0] * 8)]
+        if text not in self.others:
+            self.others.append(text)
+        return [0.0, 0.0, *(float(n == self.others.index(text)) for n in range(8))]
+
+    async def embed_documents(self, texts):
+        return [self._vector(t) for t in texts]
+
+
+def test_an_agents_note_the_persons_reading_says_again_is_found_and_another_is_not() -> None:
+    """``restating``: an agent's note of what the person said, in the same words or as close
+    as a memory that holds a fact makes the model's add of it nothing new; a note about
+    something else is not one."""
+    from tests.unit.test_agent_rewrites import _memory
+
+    hold = _memory("u1 wants no Acme orders this week.", owner="agent:u1/planner")
+    other = _memory("The Zenith order ships on Monday.", owner="agent:u1/planner")
+    reading, same_words, unrelated = (
+        "No Acme orders this week, until Sunday.",
+        "u1 wants no Acme orders this week.",
+        "Prefers Slack updates.",
+    )
+    encoder = _Vectors({hold.content: [1.0, 0.0], reading: [0.99, 0.14]})
+    reader = GapFill(LLMAssist.disabled(), embedding=encoder)  # type: ignore[arg-type]
+    found = asyncio.run(reader.restating([reading, same_words, unrelated], [other, hold]))
+    assert found == {reading: hold, same_words: hold}
+    no_encoder = GapFill(LLMAssist.disabled())
+    assert asyncio.run(no_encoder.restating([reading, same_words], [hold])) == {same_words: hold}
+    assert asyncio.run(reader.restating([reading], [])) == {}
+
+
+def test_an_agents_note_is_one_and_a_reading_of_the_persons_words_is_not() -> None:
+    from memory_service.modules.memory.pipeline import SAID_BY_USER, noted_by_agent
+    from tests.unit.test_agent_rewrites import _memory
+
+    note = _memory("Draft the summary first.", owner="agent:u1/planner", predicate="noted")
+    relayed = _memory(
+        "u1 prefers short answers.",
+        owner="agent:u1/planner",
+        predicate="noted",
+        system_metadata={"category": "preference", SAID_BY_USER: True},
+    )
+    assert noted_by_agent(note)
+    assert not noted_by_agent(relayed), "read out of the person's words: theirs"
+    assert not noted_by_agent(_memory("I prefer short answers."))
