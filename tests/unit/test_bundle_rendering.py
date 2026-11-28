@@ -16,6 +16,7 @@ from memory_service.domain.context_bundle import (
     ContextItem,
     ConversationWindow,
     EvidenceReport,
+    _aggregate_line,
 )
 from memory_service.domain.enums import EvidenceStatus, QueryType, Representation
 
@@ -277,3 +278,29 @@ def test_memorys_insufficiency_is_not_shown_when_a_hinted_tool_answers() -> None
     assert "## Evidence status" not in empty.model_copy(update={"tools": fits}).render()
     weak = ToolHints(candidates=[ToolCandidate(name="app_help", score=0.1, confidence=0.1)])
     assert "## Evidence status" in empty.model_copy(update={"tools": weak}).render()
+
+
+def test_the_markers_of_a_model_read_summary_stand_apart_from_its_date_and_words() -> None:
+    """A model-extracted summary read "[m11] model-extracted, unverified; source speaker
+    summary created 2023-09-13 Wed Caroline finds art empowering.": the markers ran into each
+    other and into the line, and "source speaker" named no one when the line has no speaker.
+    Each marker is said once, in brackets, before the date it qualifies."""
+    derived = _memory(
+        "mem_1", "Caroline finds art empowering.", day="2023-09-13", provider="llm", derived="1"
+    )
+    said = _memory(
+        "mem_2", "Melanie loves camping.", day="2023-07-15", who="melanie", provider="llm"
+    )
+    timeline = _section(_bundle([derived, said]).render(), "Memories")
+    assert timeline == [
+        "- [m2] (model-extracted, unverified) 2023-07-15 Sat melanie: Melanie loves camping.",
+        "- [m1] (model-extracted, unverified) summary created 2023-09-13 Wed Caroline finds "
+        "art empowering.",
+    ]
+    gathered = _aggregate_line(
+        "user:jon",
+        "participated_in",
+        [_memory("mem_3", "Jon ran.", provider="llm")],
+        {"mem_3": "m3"},
+    )
+    assert gathered.startswith("- [m3] (model-extracted, unverified) ")

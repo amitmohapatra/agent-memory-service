@@ -104,6 +104,9 @@ async def test_context_is_the_prompt_by_default(ctx) -> None:
     # an agent that searches memory itself asks for what stands alone
     await ctx.context("order paper", recall=False)
     assert _body(route)["recall"] is False
+    # an agent that answers from the most related few and searches for the rest
+    await ctx.context("order paper", recall="related")
+    assert _body(route)["recall"] == "related"
 
 
 @respx.mock

@@ -235,6 +235,25 @@ class ThreadSummaryView(BaseModel):
     version: int
 
 
+class HeldView(BaseModel):
+    """What memory found for the request, for a context that shows only the most related of
+    it (``recall: "related"``): how many memories were ranked and how many are shown, who said
+    them (the ids ``said_by`` takes) and over which days, and the document passages found and
+    shown. It is what tells the reader whether a search is worth making."""
+
+    model_config = ConfigDict(frozen=True)
+
+    found: int
+    shown: int
+    speakers: list[str] = Field(default_factory=list)
+    #: the first and the last day a found memory was said (year-month-day)
+    first_said: str | None = None
+    last_said: str | None = None
+    passages_found: int = 0
+    passages_shown: int = 0
+    documents: int = 0
+
+
 class UnusedEvidence(BaseModel):
     """Retrieved but not packed (ranked out or over budget): the grounding cascade scans
     these for contradictions with the answer."""
@@ -392,6 +411,11 @@ def _head_with_siblings(memories: Sequence[Any], count: int) -> list[Any]:
     return head
 
 
+#: The marker of what a model read from a message: in brackets, apart from the date and the
+#: words (it ran into them: "unverified; source speaker summary created 2023-09-13 ...").
+UNVERIFIED = "(model-extracted, unverified)"
+
+
 def _memory_line(m: Any, ref: str, *, body: str | None = None) -> str:
     """One memory as one line: citation, date, weekday, speaker, text - each exactly once.
 
@@ -405,9 +429,7 @@ def _memory_line(m: Any, ref: str, *, body: str | None = None) -> str:
     who = speaker_of(m.attributes.get("subject"), m.attributes.get("owner_principal")) or ""
     parts = (
         f"- [{ref}]",
-        "model-extracted, unverified; source speaker"
-        if unverified_representation(m.attributes)
-        else "",
+        UNVERIFIED if unverified_representation(m.attributes) else "",
         (
             "sources through"
             if m.attributes.get("source_observed_to")
@@ -480,11 +502,7 @@ def _aggregate_line(
     any member: an aggregate is no more trustworthy than its least trustworthy source.
     """
     citations = "; ".join(dict.fromkeys(refs[m.item_id] for m in members))
-    warning = (
-        "model-extracted, unverified; source speaker"
-        if any(unverified_representation(m.attributes) for m in members)
-        else ""
-    )
+    warning = UNVERIFIED if any(unverified_representation(m.attributes) for m in members) else ""
     dated = [
         (_observed(m)[0], " ".join(filter(None, (m.text, _resolved_dates(m))))) for m in members
     ]
@@ -518,6 +536,7 @@ def _timeline_lines(ordered: Sequence[Any], shown: set[str], refs: dict[str, str
         if key is None:
             body = SHOWN_ABOVE if m.item_id in shown else None
             lines.append(_memory_line(m, refs[m.item_id], body=body))
+            lines += _around(m) if body is None else []
         elif key not in done:
             done.add(key)
             lines.append(_aggregate_line(*key, groups[key], refs))
@@ -558,6 +577,8 @@ class ContextBundle(BaseModel):
     thread_summary: ThreadSummaryView | None = None
     procedures: list[SkillView] = Field(default_factory=list)
     tools: ToolHints | None = None
+    #: what memory found beside what is shown, when only the most related is (``HeldView``)
+    held: HeldView | None = None
 
     def handles(self) -> dict[str, str]:
         """Short, per-bundle handles for what the bundle carries, handle -> item id: ``m1``..
@@ -610,6 +631,7 @@ class ContextBundle(BaseModel):
         repeated = self.redundant()
         memories = [m for m in self.memories if m.item_id not in repeated]
         parts += legend_section(memories, self.summaries, self.knowledge, self.history)
+        parts += held_section(self.held)
         if memories:
             # ``memories`` is the retrieval ranking, best first; the timeline below is a
             # sorted copy, so both orders are available and neither is thrown away.
@@ -626,7 +648,11 @@ class ContextBundle(BaseModel):
                 shown = {m.item_id for m in ranked}
                 parts.append(
                     "## Most relevant\n"
-                    + "\n".join(_memory_line(m, refs[m.item_id]) for m in ranked)
+                    + "\n".join(
+                        line
+                        for m in ranked
+                        for line in (_memory_line(m, refs[m.item_id]), *_around(m))
+                    )
                 )
             ordered = sorted(memories, key=lambda m: str(m.attributes.get("observed_at", "")))
             parts.append("## Memories\n" + "\n".join(_timeline_lines(ordered, shown, refs)))
@@ -695,9 +721,60 @@ def legend_section(
     return [f"## {LEGEND_HEADING}\n" + "\n".join(lines)]
 
 
+#: The heading of what memory found beside what a context shows (``held_section``).
+HELD_HEADING = "What memory holds"
+#: A memory's neighbour turns (``demand.related``): the turn it replied to and the reply to it.
+AROUND: tuple[str, ...] = ("before", "after")
+
+
+def held_section(held: HeldView | None) -> list[str]:
+    """What memory found for the request and how much of it is shown (``HeldView``): the
+    count, who said it and over which days, the document passages, and whether the rest is
+    one search away. None when nothing was found or the context shows all of it as ranked."""
+    if held is None:
+        return []
+    said = (
+        ""
+        if not held.first_said or not held.last_said
+        else f", said on {held.first_said}"
+        if held.first_said == held.last_said
+        else f", said {held.first_said} to {held.last_said}"
+    )
+    by = f" by {', '.join(held.speakers)} (their ids as speaker)" if held.speakers else ""
+    lines = [f"- Found for this request: {_count(held.found, 'memory')}{said}{by}."]
+    if held.documents:
+        lines.append(
+            f"- Documents: {_count(held.passages_found, 'passage')} of "
+            f"{_count(held.documents, 'document')}; {held.passages_shown} shown."
+        )
+    if held.shown >= held.found and held.passages_shown >= held.passages_found:
+        lines.append("- Shown here: all of it.")
+    else:
+        lines.append(
+            f"- Shown here: {held.shown} of {held.found}, the most related, each with the turns "
+            "around it. The rest is one memory search away."
+        )
+    return [f"## {HELD_HEADING}\n" + "\n".join(lines)]
+
+
+def _count(n: int, noun: str) -> str:
+    plural = {"memory": "memories"}.get(noun, f"{noun}s")
+    return f"{n} {noun if n == 1 else plural}"
+
+
+def _around(m: ContextItem) -> list[str]:
+    """The turns around ``m`` it carries (``AROUND``), each on its own line under it."""
+    return [f"  {side}: {text}" for side in AROUND if (text := m.attributes.get(side))]
+
+
 def _markers(lined: Sequence[ContextItem]) -> list[tuple[str, bool]]:
     """Each marker a memory line can carry, and whether one of ``lined`` carries it."""
     return [
+        (
+            "- before / after under a memory: the turn it replied to and the reply to it, "
+            "with who said each.",
+            any(m.attributes.get(side) for m in lined for side in AROUND),
+        ),
         (
             "- In brackets after it: the relative dates it names, worked out (a..b is from a "
             "to b, both days included).",

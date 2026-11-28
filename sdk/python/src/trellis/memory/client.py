@@ -49,6 +49,7 @@ from trellis.memory.models import (
     Page,
     ProfileBlock,
     PromptContext,
+    Recall,
     RememberAck,
     ReviewState,
     Scope,
@@ -226,7 +227,7 @@ class MemoryContext:
         debug: bool = ...,
         timeout: float | None = ...,  # noqa: ASYNC109
         conversation_token_budget: int | None = ...,
-        recall: bool = ...,
+        recall: Recall = ...,
     ) -> PromptContext: ...
 
     @overload
@@ -244,7 +245,7 @@ class MemoryContext:
         debug: bool = ...,
         timeout: float | None = ...,  # noqa: ASYNC109
         conversation_token_budget: int | None = ...,
-        recall: bool = ...,
+        recall: Recall = ...,
     ) -> ContextBundle: ...
 
     async def context(
@@ -261,7 +262,7 @@ class MemoryContext:
         debug: bool = False,
         timeout: float | None = None,  # noqa: ASYNC109 - the request's own timeout
         conversation_token_budget: int | None = None,
-        recall: bool = True,
+        recall: Recall = True,
     ) -> PromptContext | ContextBundle:
         """The context for this turn: the pinned profile, the thread's summary, its recent
         messages (unless ``window=False``: the framework keeps its own history), and the
@@ -288,7 +289,11 @@ class MemoryContext:
         skills and the tool hints - and leaves out what is ranked for ``query`` (memories,
         earlier values, graph facts, document passages, earlier conversations' answers);
         ``evidence_status`` still says whether memory holds something for it
-        (``INSUFFICIENT``: nothing to search for).
+        (``INSUFFICIENT``: nothing to search for). ``recall="related"`` carries the most
+        related few of it - the best-ranked memories, each turn with the turns around it
+        (``before``, ``after``), and the best document passages - and says what memory found
+        beside them (``held`` in the full form, "What memory holds" in ``rendered``): for an
+        agent that answers from the few and searches for the rest.
         ``timeout`` replaces the client's for this call, e.g. a turn's own latency budget."""
         payload: dict[str, Any] = {
             "query": query,
@@ -303,8 +308,8 @@ class MemoryContext:
             payload["window_format"] = window_format
         if conversation_token_budget is not None:
             payload["conversation_token_budget"] = conversation_token_budget
-        if not recall:  # sent only when asked for: an earlier service knows no such field
-            payload["recall"] = False
+        if recall is not True:  # sent only when asked for: an earlier service knows no such field
+            payload["recall"] = recall
         if document_ids is not None:
             payload["document_ids"] = list(document_ids)
         if tools is not None:

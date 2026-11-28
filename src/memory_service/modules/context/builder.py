@@ -21,6 +21,7 @@ import orjson
 from memory_service.config.constants import LLM, OVERLOAD, ContextSettings, RetrievalSettings
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.context_bundle import (
+    AROUND,
     ContextBundle,
     ContextItem,
     ConversationWindow,
@@ -48,7 +49,7 @@ from memory_service.modules.authz.service import AuthorizationService
 from memory_service.modules.context.check import NOTE as CHECK_NOTE
 from memory_service.modules.context.check import ContextCheck, without
 from memory_service.modules.context.coverage import unanswered
-from memory_service.modules.context.demand import said_once
+from memory_service.modules.context.demand import RELATED, Recall, related, said_once
 from memory_service.modules.context.demand import standing as standing_only
 from memory_service.modules.context.evidence import NO_SHARED_TERM
 from memory_service.modules.context.handles import BundleRecords, record_of
@@ -82,6 +83,7 @@ from memory_service.modules.retrieval.router import (
     continues,
     points_to_earlier_chat,
 )
+from memory_service.modules.retrieval.search import neighbour_line, turns_around
 from memory_service.modules.tools.hints import asks_change, ruled
 from memory_service.observability.logging import get_logger
 from memory_service.observability.metrics import evidence_status_total, stage_seconds
@@ -287,8 +289,8 @@ class _Lookup:
     bundle: bytes | None
     semantic_key: str | None = None
     semantic: bytes | None = None
-    #: whether the context carries what retrieval ranks for the request (``demand``)
-    recall: bool = True
+    #: what the context carries of what retrieval ranks for the request (``demand``)
+    recall: Recall = True
 
 
 class _StandingRead:
@@ -413,7 +415,7 @@ class ContextBuilder:
         output: ContextFormat | Literal["record"] = "record",
         *,
         conversation_budget: int | None = None,
-        recall: bool = True,
+        recall: Recall = True,
     ) -> _Lookup:
         """Everything the cache decision needs: one database round trip, one cache read.
 
@@ -538,7 +540,7 @@ class ContextBuilder:
         window: bool = True,
         window_format: WindowFormat = WindowFormat.RENDERED,
         conversation_token_budget: int | None = None,
-        recall: bool = True,
+        recall: Recall = True,
     ) -> ContextBundle:
         """The bundle itself, for in-process readers (the profile job, the benchmarks)."""
         budget = token_budget or self.cfg.token_budget
@@ -589,7 +591,7 @@ class ContextBuilder:
         output: ContextFormat = "prompt",
         debug: bool = False,
         conversation_token_budget: int | None = None,
-        recall: bool = True,
+        recall: Recall = True,
     ) -> bytes:
         """The context as the API sends it, serialised once.
 
@@ -758,10 +760,65 @@ class ContextBuilder:
             }
         )
         bundle = await self._without_this_chat(ctx, bundle, window)
-        bundle = await self._checked(query, _as_asked(found, bundle), result, began)
+        bundle = await self._checked(
+            query, await self._as_asked(ctx, found, bundle, visibility), result, began
+        )
         spent = self.assist.tokens_used() - tokens_before
         return bundle.model_copy(
             update={"evidence": bundle.evidence.model_copy(update={"llm_tokens": spent})}
+        )
+
+    async def _as_asked(
+        self, ctx: MemoryExecutionContext, found: _Lookup, bundle: ContextBundle, visibility: Any
+    ) -> ContextBundle:
+        """``bundle`` as the caller asked for it - whole, with what stands alone
+        (``demand.standing``) or with the most related few (``demand.related``), each turn
+        of them beside the turns around it - and each statement in it once
+        (``demand.said_once``)."""
+        bundle = said_once(bundle)
+        if found.recall is True:
+            return bundle
+        if found.recall is False:
+            return standing_only(bundle)
+        few = related(
+            bundle, memories=self.cfg.related_memories, passages=self.cfg.related_passages
+        )
+        return await self._around(ctx, few, visibility)
+
+    async def _around(
+        self, ctx: MemoryExecutionContext, bundle: ContextBundle, visibility: Any
+    ) -> ContextBundle:
+        """``bundle`` with each memory it shows that is a turn kept as said beside the turn it
+        replied to and the reply to it (``search.turns_around``, as a search hit has them),
+        but for a turn the bundle shows itself: nothing is said twice."""
+        around = await turns_around(
+            self.uow_factory, ctx, [m.item_id for m in bundle.memories], lambda: _known(visibility)
+        )
+        shown = {m.text for m in bundle.memories}
+
+        def beside(m: ContextItem) -> ContextItem:
+            sides = zip(AROUND, around.get(m.item_id, (None, None)), strict=True)
+            lines = {
+                side: line
+                for side, turn in sides
+                if turn is not None and turn.text not in shown and (line := neighbour_line(turn))
+            }
+            if not lines:
+                return m
+            return m.model_copy(
+                update={
+                    "attributes": {**m.attributes, **lines},
+                    "token_estimate": m.token_estimate
+                    + sum(estimate_tokens(line) for line in lines.values()),
+                }
+            )
+
+        memories = [beside(m) for m in bundle.memories]
+        added = sum(m.token_estimate for m in memories) - sum(
+            m.token_estimate for m in bundle.memories
+        )
+        return bundle.model_copy(
+            update={"memories": memories, "token_estimate": bundle.token_estimate + added}
         )
 
     async def _checked(
@@ -1664,16 +1721,19 @@ async def _nothing() -> list[Message]:
     return []
 
 
-#: What a bundle's cache key gains by the caller's ``recall``: a context that leaves what is
-#: ranked to be asked for is another context; one that carries it keeps the key it always had.
-_RECALL_KEYS: Final[dict[bool, tuple[str, ...]]] = {True: (), False: ("recall=off",)}
+async def _known(value: Any) -> Any:
+    """``value``, as a read that already happened gives it."""
+    return value
 
 
-def _as_asked(found: _Lookup, bundle: ContextBundle) -> ContextBundle:
-    """``bundle`` as the caller asked for it: whole, or with what stands alone (``demand``),
-    and each statement in it once (``demand.said_once``)."""
-    bundle = said_once(bundle)
-    return bundle if found.recall else standing_only(bundle)
+#: What a bundle's cache key gains by the caller's ``recall``: a context that carries another
+#: part of what is ranked is another context; one that carries all of it keeps the key it
+#: always had.
+_RECALL_KEYS: Final[dict[Recall, tuple[str, ...]]] = {
+    True: (),
+    False: ("recall=off",),
+    RELATED: ("recall=related",),
+}
 
 
 #: What each window (``None``: none) adds to a bundle's cache key; the rendered form's is the

@@ -7,6 +7,27 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Added (service, SDK 0.6.16): a context of the most related few (`recall: "related"`)
+
+- **`recall` takes `"related"`** beside `true` (everything ranked) and `false` (nothing
+  ranked, ADR 0051): the context carries the ten best-ranked memories (each with what was
+  read from the same message), the three best document passages and the earlier
+  conversations' answers, and leaves the rest to a search, kept as evidence an answer is
+  checked against. Ten was chosen by a replay with no model (LoCoMo conversations 0-1, 231
+  questions with gold turns): every gold turn attached for 77% at ten memories against 85%
+  at thirty and 61% at three; with the neighbours below, 82%; within one search, 96%.
+  Everything ranked was about a hundred memories, some 5,000 tokens, where one or two answer.
+- **Each shown turn comes with the turns around it** (`before`, `after`: the turn it replied
+  to and the reply, "speaker: text"), as a search hit has them (`search.turns_around`, one
+  read shared with `memory_search`), but for a turn the context shows itself. The legend says
+  what they are.
+- **"What memory holds"** before the memories: how many memories were found for the request
+  and over which days, who said them (the ids `said_by` takes), the document passages, and
+  how many are shown - "the rest is one memory search away", or "all of it". In the full
+  form, `held`. It states nothing about the conversation itself (its messages, the previous
+  conversation).
+- SDK: `context(recall="related")`; `Recall` names the three choices.
+
 ### Changed (service): a context says how to read what it shows
 
 - **A legend before the memories** ("How to read memory"): what each handle is (`[m1]` a

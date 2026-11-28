@@ -148,6 +148,9 @@ MessageKind = Literal["VISIBLE", "INTERNAL"]
 #: How the context gives the thread's recent messages: in ``rendered``, or verbatim as
 #: ``conversation.messages`` for the caller to replay
 WindowFormat = Literal["rendered", "messages"]
+#: What a context carries of what memory ranks for the query: all of it (true), none (false:
+#: the agent searches itself) or the most related few ("related").
+Recall = Literal[True, False, "related"]
 JobStatus = Literal["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "RETRYING", "CANCELLED"]
 DocumentStatus = Literal["STAGED", "READY", "FAILED"]
 ArchiveStatus = Literal["STAGED", "ARCHIVING", "ARCHIVED", "PURGED"]

@@ -33,7 +33,7 @@ import asyncio
 import itertools
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, cast
@@ -527,36 +527,20 @@ class Searcher:
         self, ctx: MemoryExecutionContext, items: list[SearchItem]
     ) -> list[SearchItem]:
         """``items`` with each turn of a conversation it holds beside the turn it replies to
-        and the reply to it (``before``, ``after``), as a reader of the conversation has them:
-        a found turn alone ("We went to the Tate Modern together.") does not say who "we" are
-        or what came of it. Only a neighbour the reader may read; two indexed reads."""
-        ids = [i.id for i in items if i.kind == "memory"]
-        if not ids:
-            return items
-        async with self.uow_factory() as uow:
-            said, prior = _turns_of(await uow.memories.get_many(ctx.tenant_id, ids))
-            before, after = await uow.memories.turns_around(
-                ctx.tenant_id,
-                said=sorted({p for p in prior.values() if p}),
-                replying_to=sorted({s for s in said.values() if s}),
-            )
-        if not before and not after:
-            return items
-        visibility = await self.engine.authz.visibility(ctx)
-
-        def shown(n: Neighbour | None) -> str | None:
-            if n is None or not visibility.allows(ctx.tenant_id, n.keys):
-                return None
-            return f"{n.speaker}: {n.text}" if n.speaker else n.text
-
+        and the reply to it (``before``, ``after``, ``turns_around``), as a reader of the
+        conversation has them: a found turn alone ("We went to the Tate Modern together.")
+        does not say who "we" are or what came of it."""
+        around = await turns_around(
+            self.uow_factory,
+            ctx,
+            [i.id for i in items if i.kind == "memory"],
+            lambda: self.engine.authz.visibility(ctx),
+        )
         return [
             i.model_copy(
-                update={
-                    "before": shown(before.get(prior.get(i.id) or "")),
-                    "after": shown(after.get(said.get(i.id) or "")),
-                }
+                update={"before": neighbour_line(sides[0]), "after": neighbour_line(sides[1])}
             )
-            if i.id in said
+            if (sides := around.get(i.id)) is not None
             else i
             for i in items
         ]
@@ -877,6 +861,47 @@ def _said_by(item: SearchItem, ctx: MemoryExecutionContext, said_by: str | None)
     if said_by is None:
         return True
     return item.speaker == (ctx.user_id if said_by == "user" else said_by)
+
+
+async def turns_around(
+    uow_factory: UnitOfWorkFactory,
+    ctx: MemoryExecutionContext,
+    memory_ids: Sequence[str],
+    visibility: Callable[[], Awaitable[Any]],
+) -> dict[str, tuple[Neighbour | None, Neighbour | None]]:
+    """Of ``memory_ids``, each turn kept as said with the turn it replies to and the reply to
+    it (``before``, ``after``), each only when the reader may read it (``visibility``, read
+    only when a neighbour is found); empty when no turn has either. Two indexed reads."""
+    if not memory_ids:
+        return {}
+    async with uow_factory() as uow:
+        said_as, prior = _turns_of(await uow.memories.get_many(ctx.tenant_id, list(memory_ids)))
+        before, after = await uow.memories.turns_around(
+            ctx.tenant_id,
+            said=sorted({p for p in prior.values() if p}),
+            replying_to=sorted({s for s in said_as.values() if s}),
+        )
+    if not before and not after:
+        return {}
+    allowed = await visibility()
+
+    def readable(n: Neighbour | None) -> Neighbour | None:
+        return n if n is not None and allowed.allows(ctx.tenant_id, n.keys) else None
+
+    return {
+        mid: (
+            readable(before.get(prior.get(mid) or "")),
+            readable(after.get(said_as.get(mid) or "")),
+        )
+        for mid in said_as
+    }
+
+
+def neighbour_line(neighbour: Neighbour | None) -> str | None:
+    """A neighbour turn as a reader is shown it: who said it, and what."""
+    if neighbour is None:
+        return None
+    return f"{neighbour.speaker}: {neighbour.text}" if neighbour.speaker else neighbour.text
 
 
 def _turns_of(
