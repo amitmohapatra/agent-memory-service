@@ -53,9 +53,7 @@ async def test_a_turn_already_shown_is_not_said_again_beside_another(
     here = _chat()
     for said in SAID:
         await _say(container, uow_factory, here, said)
-    few = await _read(
-        container, None, "Ana, the Tate Modern and the Rothko room", recall=RELATED
-    )
+    few = await _read(container, None, "Ana, the Tate Modern and the Rothko room", recall=RELATED)
     shown = {m["text"] for m in few["memories"]} & set(SAID)
     assert len(shown) >= 2, few["memories"]
     beside = [m.get(side, "") for m in few["memories"] for side in ("before", "after")]
