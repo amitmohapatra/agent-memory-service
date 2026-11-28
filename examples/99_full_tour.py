@@ -237,16 +237,18 @@ async def _tour(memory: MemoryClient) -> int:
         await asyncio.sleep(0.5)
         mems = [m async for m in user.advanced.memories.iter()]
         preds = {m.predicate: m for m in mems if m.predicate}
-        assert {"timezone", "prefers", "works_at", "favourite_editor", "decided"} <= set(preds), (
-            set(preds)
-        )
+        assert {"timezone", "works_at", "decided"} <= set(preds), set(preds)
+        # with no model a message is no preference of the person's: "I prefer concise
+        # answers" and the favourite editor are kept as said, not filed as preferences
+        assert not {"prefers", "favourite_editor"} & set(preds), set(preds)
+        assert any("my favourite editor is neovim" in m.content for m in mems)
         tz = preds["timezone"]
         assert tz.memory_type == "USER" and tz.visibility == "USER" and tz.object == "europe/berlin"
         assert tz.evidence and tz.evidence[0].source_type == "message"
         got = await user.advanced.memories.get(tz.memory_id)
         assert got.memory_id == tz.memory_id and got.confidence > 0
         mem_ids["timezone"] = tz.memory_id
-        mem_ids["editor"] = preds["favourite_editor"].memory_id
+        mem_ids["employer"] = preds["works_at"].memory_id
         return f"{len(mems)} memories: {sorted(preds)}"
 
     await c.step("POST /v1/messages (events), GET /v1/memories, GET /v1/memories/{id}", observe)
@@ -278,16 +280,16 @@ async def _tour(memory: MemoryClient) -> int:
     await c.step("consolidation: supersede + reinforce + temporal history", consolidate)
 
     async def forget() -> str:
-        await user.forget(mem_ids["editor"])
-        await user.forget(mem_ids["editor"])  # idempotent
+        await user.forget(mem_ids["employer"])
+        await user.forget(mem_ids["employer"])  # idempotent
         mems = [m async for m in user.advanced.memories.iter()]
-        assert not any(m.memory_id == mem_ids["editor"] for m in mems)
-        items = await user.search("favourite editor", kinds=["memory"])
+        assert not any(m.memory_id == mem_ids["employer"] for m in mems)
+        items = await user.search("where do I work", kinds=["memory"])
         # the fact is gone; the verbatim turn it was read from is not "unsaid" (forget it
         # too to remove the sentence) - the same contract tests/e2e/test_memory_flow.py holds
-        assert not any(i.id == mem_ids["editor"] for i in items)
+        assert not any(i.id == mem_ids["employer"] for i in items)
         try:
-            await user.advanced.memories.get(mem_ids["editor"])
+            await user.advanced.memories.get(mem_ids["employer"])
             raise AssertionError("forgotten memory still readable")
         except (NotFoundError, AuthorizationError):
             pass
