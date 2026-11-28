@@ -870,11 +870,14 @@ async def test_only_the_last_of_three_values_in_a_batch_is_current(container, uo
 
 
 async def test_a_batch_keeps_every_value_of_a_slot_that_holds_many(container, uow_factory) -> None:
+    """What someone likes holds many values: the later replaces nothing. With no model to
+    read them, they are kept as said (no preference is read from them), both current."""
     chat = _chat()
     await _batch(container, uow_factory, chat, [("I like tea.", 3), ("I like coffee.", 1)])
-    assert await _slot(container, uow_factory, chat, "prefers") == {
-        "tea": TemporalStatus.CURRENT,
-        "coffee": TemporalStatus.CURRENT,
+    held = await _memories(uow_factory, chat, container, include_superseded=True)
+    assert {m.content: m.temporal.status for m in held} == {
+        "I like tea.": TemporalStatus.CURRENT,
+        "I like coffee.": TemporalStatus.CURRENT,
     }
 
 

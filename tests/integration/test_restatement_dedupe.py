@@ -1,9 +1,8 @@
 """A user restating what they said, in other words, keeps one memory of it; two different facts
 keep two. Through the real write path (the hard extraction eval's ``dup-1`` and ``dup-2``).
 
-"My favourite cuisine is Thai." is read as a preference, anchored to the user; "Thai food is
-my favourite, by the way." as a fact anchored to the conversation, with the same audience (the
-user). Compared only within its own anchor, the restatement became a second memory. The
+"I live in Leeds." is read as an attribute, anchored to the user; "Leeds is where I live now,
+by the way." as a fact anchored to the conversation, with the same audience (the user). Compared only within its own anchor, the restatement became a second memory. The
 hermetic suite's encoder and NLI head are stand-ins that read no meaning, so the provider gets
 the frozen models' scores for these sentences; the thresholds are the real ones.
 """
@@ -22,14 +21,14 @@ from tests.integration.test_memory import _memories, _observe
 pytestmark = pytest.mark.integration
 
 #: (said first, said later, cosine, entailment each way) as the frozen encoder and head read them
-DUP_1 = ("My favourite cuisine is Thai.", "Thai food is my favourite, by the way.", 0.85, 0.99)
+DUP_1 = ("I live in Leeds.", "Leeds is where I live now, by the way.", 0.85, 0.99)
 DUP_2 = (
     "I work at Shopify as a data engineer.",
     "As I said, I'm a data engineer at Shopify.",
     0.87,
     0.96,
 )
-APART = ("My favourite cuisine is Thai.", "My favourite drink is Thai iced tea.", 0.80, 0.0)
+APART = ("I live in Leeds.", "Leeds is where my sister works, by the way.", 0.80, 0.0)
 
 
 class Frozen:

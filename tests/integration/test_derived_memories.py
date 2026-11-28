@@ -6,11 +6,11 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
-from memory_service.domain.enums import MemoryType, TemporalStatus, Visibility
+from memory_service.domain.enums import Lifetime, MemoryType, TemporalStatus, Visibility
 from memory_service.domain.errors import ValidationFailed
 from memory_service.modules.memory.derived import _derived
 from memory_service.modules.memory.reflection import ReflectionService
-from tests.integration.test_memory import U1, _memories, _observe
+from tests.integration.test_memory import U1, _memories
 from tests.support_llm import mocked_gateway
 
 pytestmark = pytest.mark.integration
@@ -38,8 +38,23 @@ async def derive(uow, base, subject: str):
 
 
 async def sources(container, uow_factory):
-    await _observe(container, uow_factory, U1, "I prefer concise answers with code samples.")
-    await _observe(container, uow_factory, U1, "I prefer bullet points over long paragraphs.")
+    """Two preferences the person stated (``POST /v1/memories``): a message with no model is
+    kept as said, and a model's readings are never a reflection's sources."""
+    for said in (
+        "I prefer concise answers with code samples.",
+        "I prefer bullet points over long paragraphs.",
+    ):
+        async with uow_factory() as uow:
+            await container.services["memory"].remember(
+                uow,
+                U1,
+                content=said,
+                memory_type=MemoryType.PREFERENCE,
+                lifetime=Lifetime.LONG_TERM,
+                visibility=Visibility.USER,
+            )
+            await uow.commit()
+    await container.tasks.drain()
     return [
         m
         for m in await _memories(uow_factory, U1, container)

@@ -16,10 +16,12 @@ from memory_service.api.app import create_app
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.tools import ToolDescriptor
 from tests.integration.test_statements_follow_the_user import _chat, _say
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
 RULE = "Never create a stock rule at store S40."
+LIFTED = "From now on, create stock rules at store S40 only with my approval."
 AT_S40 = "Create a stock rule for ST-101 at S40, min 1 max 3."
 AT_S12 = "Create a stock rule for ST-101 at S12, min 1 max 3."
 HEADERS = {"X-API-Key": "test-key", "X-Trellis-Tenant": "acme", "X-Trellis-User": "u1"}
@@ -62,6 +64,7 @@ async def _publish(container, uow_factory) -> None:
 
 async def _the_user_said_the_rule(container, uow_factory) -> None:
     await _publish(container, uow_factory)
+    reads(container, rules=[RULE, LIFTED])
     await _say(container, uow_factory, _chat(), RULE)
 
 
@@ -111,12 +114,7 @@ async def test_the_hints_endpoint_does_not_hand_over_a_forbidden_call(
 
 async def test_a_later_rule_lifts_the_guard(container, uow_factory) -> None:
     await _the_user_said_the_rule(container, uow_factory)
-    await _say(
-        container,
-        uow_factory,
-        _chat(),
-        "From now on, create stock rules at store S40 only with my approval.",
-    )
+    await _say(container, uow_factory, _chat(), LIFTED)
     hints = await container.services["agent_tools"].call(_owner(), "tool_search", {"task": AT_S40})
     assert "forbidden" not in _choice(hints)
 

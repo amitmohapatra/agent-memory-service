@@ -12,6 +12,7 @@ import pytest
 from memory_service.modules.context.standing import HERE, listed_rules
 from tests.integration.test_context_check import QUESTION, TABLE, Judge, _texts
 from tests.integration.test_statements_follow_the_user import _chat, _say
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -28,6 +29,7 @@ async def test_a_rule_said_here_says_so_and_one_said_elsewhere_does_not(
     container, uow_factory
 ) -> None:
     here, elsewhere = _chat(), _chat()
+    reads(container, rules=[TABLE])
     await _say(container, uow_factory, here, TABLE)
     assert MARKED.search(await _profile(container, here))
     plain = await _profile(container, elsewhere)
@@ -36,6 +38,7 @@ async def test_a_rule_said_here_says_so_and_one_said_elsewhere_does_not(
 
 async def test_one_conversations_mark_is_never_served_to_another(container, uow_factory) -> None:
     here, elsewhere = _chat(), _chat()
+    reads(container, rules=[TABLE])
     await _say(container, uow_factory, here, TABLE)
     builder = container.services["context_builder"]
     first = await _profile(container, here)
@@ -52,6 +55,7 @@ async def test_a_marked_line_is_one_statement_to_everything_that_reads_it(
     """The context check lists it once and removes it from every place (ADR 0048), and the
     rules a caller reads off the section are the statements, without date or mark."""
     here = _chat()
+    reads(container, rules=[TABLE])
     await _say(container, uow_factory, here, TABLE)
     builder = container.services["context_builder"]
     bundle = await builder.build(here, QUESTION)

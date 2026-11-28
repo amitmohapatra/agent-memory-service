@@ -76,11 +76,15 @@ the assistant's side without a run id, and its advice is not the user's rule or 
 
 ### With a model, the model reads a person's message first
 
-Without a model, a person's message is read by word patterns: "always" and "never" make a
-rule, "my email is" an attribute, "I prefer" a preference. A pattern reads words, not whose
-they are: a skill's instructions pasted into the chat become rules of the person who pasted
-them, and a colleague's email pasted to be summarised ("I am the regional manager ... My
-email is ...") replaces what the person said of themselves.
+Without a model, a person's message is read by word patterns: "my email is" an attribute,
+"I work at" where they work. A pattern reads words, not whose they are, so with no model a
+message is never a rule, instruction or preference of the person's: where the patterns read
+one ("always ...", "never ...", "I prefer ..."), the message is kept as said instead, and
+still answers a question its words bear on (ADR 0053). A skill's instructions pasted into the
+chat, "My manager says: always cc her" and "Keep it up!" said to a friend used to become the
+person's rules. What the patterns read of who the person is still stands: a colleague's
+email pasted to be summarised ("I am the regional manager ... My email is ...") can replace
+what the person said of themselves.
 
 With a model allowed for the tenant (`contextual_extraction`, on by default once an endpoint
 resolves: [tenancy.md](tenancy.md)) the model reads a person's own message **first**, and
@@ -102,7 +106,8 @@ No pattern stands in for a model that is allowed. A message the model does not a
 minutes, 2 hours, 6 hours and 24 hours later, and after the last is kept as said with nothing
 read from it. Its first job has succeeded by then: `GET /v1/jobs/{job_id}` says the job ran,
 not that the message was read. The word patterns read a person's message only where no model
-is allowed for it, and they read an `EVENT`, an import and feedback, which the model does not.
+is allowed for it (and make no rule or preference of it), and they read an `EVENT`, an import
+and feedback, which the model does not.
 What the model decides is its judgement: the checks on its answer (an exact quote, no number
 the quote does not state) bound what it writes, not what it leaves out.
 
