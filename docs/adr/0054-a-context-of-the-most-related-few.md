@@ -1,6 +1,7 @@
 # ADR 0054: A context of the most related few, with what memory found beside it
 
-Date: 2026-11-28. Status: accepted; measured on LoCoMo conversations 0-1 (see Measurements).
+Date: 2026-11-28. Status: accepted; measured on LoCoMo conversations 0-1 (see Measurements): within a few
+points of everything ranked at a quarter of its memory tokens, not above it.
 
 ## Context
 
@@ -44,7 +45,27 @@ into them ("unverified; source speaker summary created ...") and named no speake
 
 ## Measurements
 
-MEASUREMENTS
+LoCoMo conversations 0-1 (304 questions, 233 real), the harness's agent (ReAct) with Haiku
+answering and judging, the strict judge; memory tokens are the context's characters beyond
+what an on-demand context carries, divided by four. A repeated arm moved 2.6 points
+(86.3 -> 83.7), so read differences under about 3 points as noise.
+
+| store | arm | real, strict | overall | memory tokens | searches/q |
+|---|---|---|---|---|---|
+| no model | everything ranked | 89.3 | 83.2 | ~5,450 | 0.06 |
+| no model | related (10) | 87.6 (87.6 again, other note wording) | 81.6 / 83.2 | ~1,510 | 0.40 / 0.51 |
+| no model | on demand | 88.8 | 84.2 | 0 | 2.02 |
+| model | everything ranked | 89.3 | 83.9 | ~6,240 | 0.07 |
+| model | related (10) | 86.3, 83.7 | 82.9, 79.6 | ~1,470 | 0.58 |
+| model | related (20) | 83.7 | 78.6 | ~2,510 | 0.40 |
+| model | on demand | 86.3 | 80.9 | 0 | 2.04 |
+
+The whole conversation in the prompt scored 89.3 for this reader (ADR 0052's round). Read
+by hand against the conversation (LoCoMo's own gold errors and dated ranges the judge failed
+counted right): everything ranked, model's store, 91.8; related, 89.3. What related loses
+is the answer spread over many turns that the model did not search for (lists of events,
+"what has she painted", "what do they share"); twenty memories did not recover it. Neither
+store is measured after ADR 0053 (the no-model store was built before it).
 
 ## Consequences
 

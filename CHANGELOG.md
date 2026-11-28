@@ -27,6 +27,14 @@ each entry says which one moved. Decisions behind each change are in the
   form, `held`. It states nothing about the conversation itself (its messages, the previous
   conversation).
 - SDK: `context(recall="related")`; `Recall` names the three choices.
+- Measured (LoCoMo 0-1, Haiku, harness agent, strict judge, real questions; ADR 0054): with
+  the model's store 86.3 and 83.7 (two runs) against 89.3 for everything ranked, at about a
+  quarter of the memory tokens (~1,470 against ~6,240); without a model 87.6 against 89.3.
+  Not above everything ranked: what it loses is answers spread over many turns the model
+  did not search for.
+- **The marker of a model's reading stands apart**: "(model-extracted, unverified) summary
+  created 2023-09-13 Wed ..." where it ran into the line ("unverified; source speaker summary
+  created ...") and named no speaker.
 
 ### Changed (service): a person's preferences hold only what they stated (ADR 0053)
 
