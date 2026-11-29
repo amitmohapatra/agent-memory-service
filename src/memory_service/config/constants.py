@@ -970,7 +970,7 @@ class ContextSettings(BaseModel):
     #: read's deadline less what a read keeps for everything after (``LLM.check_margin_seconds``:
     #: assembling and sending). The parts that can be slow - the ranked memories and documents,
     #: the earlier conversations, the tool hints and the rules read beside the ranking - are
-    #: cancelled then and named in its rendered text; the context is answered 200 instead of
+    #: cancelled then and named in ``missing_sections``; the context is answered 200 instead of
     #: the deadline's 504, which a client retried after a 5 s Retry-After to the same cost.
     ready_seconds: float = Field(
         default=OVERLOAD.read_deadline_seconds - LLM.check_margin_seconds, gt=0

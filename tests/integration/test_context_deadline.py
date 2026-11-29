@@ -18,7 +18,7 @@ import pytest
 
 from memory_service.config.constants import CONTEXT
 from memory_service.domain.context import MemoryExecutionContext
-from memory_service.domain.enums import MessageRole
+from memory_service.domain.enums import EvidenceStatus, MessageRole
 from memory_service.domain.ids import new_id
 from memory_service.modules.context.sections import ToolsRequest
 from memory_service.modules.jobs.registry import register_handlers
@@ -106,7 +106,8 @@ async def test_earlier_conversations_cut_at_the_deadline_leave_the_rest_and_are_
     again = await builder.build(today, POINTS_BACK)
     assert not again.cache_hit and not again.missing_sections
     assert any("137" in line.text for line in again.earlier_chats)
-    # what was ready came as a whole context gives it
+    # what was ready came as a whole context gives it, and so did the evidence status
+    assert bundle.evidence.status is again.evidence.status
     assert bundle.conversation == again.conversation and bundle.profile == again.profile
     assert [m.item_id for m in bundle.memories] == [m.item_id for m in again.memories]
     await builder.drain()
@@ -125,9 +126,10 @@ async def test_ranked_memories_cut_at_the_deadline_are_named_and_the_profile_and
 
     assert held.started.is_set() and held.cancelled
     # answered (not a 504): the rules read beside the ranking need its vectors, so they were
-    # not ready either; the evidence status says what was read
+    # not ready either; nothing ranked was read, so memory is not said to hold nothing
     assert body["missing_sections"] == ["standing_rules", "memories", "knowledge"]
-    assert body["evidence_status"] in {"COMPLETE", "INCOMPLETE", "INSUFFICIENT"}
+    assert body["evidence_status"] == "INCOMPLETE"
+    assert "INSUFFICIENT" not in body["rendered"]
     assert "memory_ids" not in body
     assert "north region is on my list" in body["rendered"]
 
@@ -170,6 +172,7 @@ async def test_tool_hints_cut_at_the_deadline_are_named_and_the_memories_stay(
     builder.cache = builder.semantic_cache = None
     whole = await builder.build(today, "What is on my list for the north?", tools=tools)
     assert [m.item_id for m in bundle.memories] == [m.item_id for m in whole.memories]
+    assert bundle.evidence.status is whole.evidence.status
 
 
 async def test_memories_whose_scoring_is_cut_are_left_out_whole(
@@ -186,3 +189,5 @@ async def test_memories_whose_scoring_is_cut_are_left_out_whole(
 
     assert held.cancelled and not bundle.memories
     assert bundle.missing_sections == ["standing_rules", "memories", "knowledge"]
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    assert "INSUFFICIENT" not in bundle.render()

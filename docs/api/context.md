@@ -45,13 +45,16 @@ A part that is not ready by then is cancelled, and the context comes back 200 wi
 | name | the part |
 |---|---|
 | `standing_rules` | the profile block of the user's rules and preferences that apply |
-| `memories` | the memories ranked for the question, with their earlier values, graph facts and summaries |
+| `memories` | the memories ranked for the question, with their earlier values, graph facts and summaries; also named when only the follow-up search was cut and the first ranking is in the context |
 | `knowledge` | the document passages ranked with them |
 | `earlier_chats` | what the assistant answered in the user's earlier conversations |
 | `tools` | the tool hints |
 
 `missing_sections` is absent when the context is whole. `evidence_status` keeps its meaning and
-is computed from what was read. The profile, the conversation and its summary, and the learned
+is computed from what was read, with one rule: when `missing_sections` names `memories` or
+`knowledge`, the read of memory for the question is incomplete, and `evidence_status` is
+`INCOMPLETE` — never `COMPLETE`, and never `INSUFFICIENT` (nothing read is not nothing held).
+Any other part missing (`standing_rules` alone, `earlier_chats`, `tools`) leaves it as read. The profile, the conversation and its summary, and the learned
 skills are always waited for. Use what came and search memory for the rest (`memory_search`):
 asking again for the same context costs the same time again, and the SDK does not (a timed-out
 context call is not retried). A context answered without some of its parts is never cached.

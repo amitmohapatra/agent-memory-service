@@ -13,6 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from memory_service.api.schemas.conversation import ToolCallBody
+from memory_service.domain.context_bundle import MissingSection
 from memory_service.domain.enums import EvidenceStatus, MessageRole
 from memory_service.domain.grounding import ClaimVerdict, GroundingMethod
 
@@ -201,8 +202,6 @@ _EVIDENCE_STATUS = (
     "conversation answers it, say you do not know rather than guess)"
 )
 
-#: The closed set ``missing_sections`` names from (``context_bundle.MISSING_SECTIONS``).
-MissingSection = Literal["standing_rules", "memories", "knowledge", "earlier_chats", "tools"]
 _MISSING_SECTIONS = (
     "The parts of the context not ready by the request's deadline, which it was answered "
     "without - standing_rules (the profile block), memories (with their earlier values, graph "

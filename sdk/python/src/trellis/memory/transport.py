@@ -48,9 +48,9 @@ READ_ONLY_POSTS: Final = frozenset({"/v1/context", "/v1/recall", "/v1/verify", "
 #: they have a circuit of their own (``Transport.check_breaker``), so their timeouts never stop
 #: the context, writes and reads a run needs; a service that is down opens both.
 CHECK_ROUTES: Final = frozenset({"/v1/verify"})
-#: The calls the service answers by their deadline with what is ready (``/v1/context``: a
-#: context marked PARTIAL, naming its ``missing_sections``): one that times out anyway would
-#: take as long again, so a timeout - the client's or the service's 504 - is final. Any other
+#: The calls the service answers by their deadline with what is ready (``/v1/context``, the
+#: parts it was answered without named in ``missing_sections``): one that times out anyway
+#: would take as long again, so a timeout - the client's or the service's 504 - is final. Any other
 #: retryable failure (a service that could not take the call: 503, a refused connection) is
 #: retried as for any read.
 ANSWERED_BY_DEADLINE: Final = frozenset({"/v1/context"})

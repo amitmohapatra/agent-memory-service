@@ -23,11 +23,13 @@ from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.context_bundle import (
     AROUND,
     MISSING_SECTIONS,
+    RANKED_SECTIONS,
     ContextBundle,
     ContextItem,
     ConversationWindow,
     EarlierChatLine,
     EvidenceReport,
+    MissingSection,
     ProfileBlockView,
     ScoreKind,
     UnusedEvidence,
@@ -148,23 +150,31 @@ class _Cut:
     def __init__(self, at: float) -> None:
         #: ``time.perf_counter()`` seconds
         self.at = at
-        self._missing: set[str] = set()
+        self._missing: set[MissingSection] = set()
 
     @property
-    def missing(self) -> list[str]:
+    def missing(self) -> list[MissingSection]:
         return [name for name in MISSING_SECTIONS if name in self._missing]
 
-    def add(self, *names: str) -> None:
+    def add(self, *names: MissingSection) -> None:
         self._missing.update(names)
 
     def marked(self, bundle: ContextBundle) -> ContextBundle:
-        """``bundle``, naming the parts it was answered without (its evidence status is what
-        was read says); none, ``bundle`` itself."""
+        """``bundle``, naming the parts it was answered without; none, ``bundle`` itself.
+        Without the ranking (``RANKED_SECTIONS``) the read of memory is incomplete: its
+        evidence status is INCOMPLETE, whatever the little that was read says - never
+        INSUFFICIENT, which tells a reader memory holds nothing. Any other part missing leaves
+        the status as read."""
         if not self._missing:
             return bundle
-        return bundle.model_copy(update={"missing_sections": self.missing})
+        update: dict[str, Any] = {"missing_sections": self.missing}
+        if self._missing & RANKED_SECTIONS:
+            update["evidence"] = bundle.evidence.model_copy(
+                update={"status": EvidenceStatus.INCOMPLETE}
+            )
+        return bundle.model_copy(update=update)
 
-    async def within[T, D](self, name: str, work: Awaitable[T], default: D) -> T | D:
+    async def within[T, D](self, name: MissingSection, work: Awaitable[T], default: D) -> T | D:
         """``work``'s answer, or ``default`` when it is not done at the cut: then it is
         cancelled, waited for, and ``name`` is missing."""
         task = asyncio.ensure_future(work)
