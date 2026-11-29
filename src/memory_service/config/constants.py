@@ -966,6 +966,15 @@ class ContextSettings(BaseModel):
     model_config = ConfigDict(frozen=True)
 
     token_budget: int = 8000
+    #: When a context answers with the parts that are ready, from the start of its build: the
+    #: read's deadline less what a read keeps for everything after (``LLM.check_margin_seconds``:
+    #: assembling and sending). The parts that can be slow - the ranked memories and documents,
+    #: the earlier conversations, the tool hints and the rules read beside the ranking - are
+    #: cancelled then and named in ``missing_sections``; the context is answered 200 instead of
+    #: the deadline's 504, which a client retried after a 5 s Retry-After to the same cost.
+    ready_seconds: float = Field(
+        default=OVERLOAD.read_deadline_seconds - LLM.check_margin_seconds, gt=0
+    )
     #: How far back the conversation window reaches. The messages form counts whole turns (a
     #: USER message and the calls, results and answer after it, ``modules/context/window.py``):
     #: counted in messages, one turn with nine tool calls filled it and pushed its own question

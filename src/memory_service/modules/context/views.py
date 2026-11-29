@@ -46,6 +46,7 @@ def prompt_view(bundle: ContextBundle) -> dict[str, Any]:
         "token_estimate": bundle.token_estimate,
         "evidence_status": str(bundle.evidence.status),
     }
+    _put(body, "missing_sections", list(bundle.missing_sections))
     repeated = bundle.redundant()
     _put(body, "memory_ids", [m.item_id for m in bundle.memories if m.item_id not in repeated])
     if bundle.tools is not None:
@@ -66,6 +67,7 @@ def full_view(bundle: ContextBundle) -> dict[str, Any]:
         "evidence_status": str(bundle.evidence.status),
         "token_estimate": bundle.token_estimate,
     }
+    _put(body, "missing_sections", list(bundle.missing_sections))
     _put(body, "missing_evidence", list(bundle.evidence.missing_groups))
     _put(body, "conversation", conversation_body(bundle.conversation))
     if bundle.thread_summary is not None:
