@@ -7,6 +7,20 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Fixed (service): a model's reading typed a belief comes as the turn it was read from
+
+- **A reading is told by its evidence, not its type** (`is_derived`): what the model read
+  from one message and typed a belief ("Melanie loves pottery and finds it relaxing") was
+  taken for a memory derived from memories, stamped derived, and never folded into its turn
+  (ADR 0052). On the model's LoCoMo store, 529 of 3,309 items on the first search pages were
+  such readings, 361 of them with their turn kept but not on the page; after the fix, 169,
+  166 of which have no turn kept. A search page and a context now hold the turn once, and the
+  freed places go to the next-ranked items. The free replay of the context's gold coverage
+  is unchanged (every gold turn within the ranked list: 95.2% before and after).
+- **A relative date does not reach back across a break in the sentence**: "Note 16: today"
+  was read as "16: today" and rendered "(16: today = ...)"; the part after the colon or comma
+  is the mention when it names the same day alone.
+
 ### Changed (service): `memory_search` returns the best page, and pages on (`offset`)
 
 - **Without `k`, the best 20** (each turn with the turns around it), not everything ranked:
