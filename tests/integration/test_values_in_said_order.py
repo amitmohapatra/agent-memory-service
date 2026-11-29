@@ -1,6 +1,8 @@
 """Of two values of one slot, the one said later stays current, whatever order they are read in.
 
-N3, reproduced at the API without a model: "I work at Globex now." (said 5 days ago) sent
+The values are read by the model (scripted: ``tests.support_llm.reads``; with no model a
+message is kept as said and no value is read from it, ADR 0056), and the replacement path
+judges the pair (a trained head, scripted). N3, reproduced at the API without a model: "I work at Globex now." (said 5 days ago) sent
 first, then "I work at ACME Corp." (said 45 days ago) in a separate call. Globex was closed
 and ACME kept current: replacement followed the order of reading, not when each was said. The
 earlier-said value is now Globex's history, closed where Globex begins, so "where did I work six
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 
@@ -25,7 +27,7 @@ from memory_service.domain.memory import CanonicalMemory
 from memory_service.modules.jobs.registry import register_handlers
 from memory_service.modules.retrieval.engine import PointInTime
 from tests.integration.test_memory import _memories
-from tests.integration.test_replacement_across_conversations import _scripted, _slot
+from tests.integration.test_replacement_across_conversations import employer_reader
 from tests.integration.test_statements_follow_the_user import _chat
 
 pytestmark = pytest.mark.integration
@@ -38,6 +40,18 @@ FIVE_DAYS_AGO, SIX_WEEKS_AGO, FORTY_FIVE_DAYS_AGO = (
     NOW - timedelta(days=42),
     NOW - timedelta(days=45),
 )
+#: the start (UTC) of the day "I work at Globex now." was said
+SAID_DAY_STARTS = datetime.combine(FIVE_DAYS_AGO.date(), time.min, tzinfo=UTC)
+
+
+OLD = "I work at ACME Corp. My shift starts at six."
+#: the reading of each statement, as the model gives it: where the person works
+EMPLOYERS = {"acme corp": "ACME", "globex": "Globex"}
+
+
+def _reader(container) -> None:
+    """Where the person works, read by the model from each statement (``employer_reader``)."""
+    employer_reader(container, [GLOBEX, ACME, OLD])
 
 
 async def _stored(container, uow_factory, ctx, said: Sequence[tuple[str, datetime | None]]):
@@ -45,6 +59,7 @@ async def _stored(container, uow_factory, ctx, said: Sequence[tuple[str, datetim
     (``None``: not given, the time it is stored): one transaction, nothing read yet. The
     observation ids, in order."""
     register_handlers(container)
+    _reader(container)
     ctx = ctx.model_copy(update={"session_id": None, "turn_id": None})
     async with uow_factory() as uow:
         results = [
@@ -65,11 +80,13 @@ async def _sent(container, uow_factory, ctx, said: Sequence[tuple[str, datetime 
 
 
 async def _employers(container, uow_factory, ctx) -> dict[str, CanonicalMemory]:
-    """The user's ``works_at`` readings by employer."""
+    """The user's readings of where they work, by employer."""
     return {
-        m.object: m
+        employer: m
         for m in await _memories(uow_factory, ctx, container, include_superseded=True)
-        if m.predicate == "works_at"
+        if m.system_metadata.get("category") == "attribute"
+        for employer, name in EMPLOYERS.items()
+        if name in m.content
     }
 
 
@@ -79,8 +96,11 @@ async def _assert_globex_current_acme_its_history(container, uow_factory, ctx) -
     assert globex.temporal.status is TemporalStatus.CURRENT
     assert acme.temporal.status is TemporalStatus.SUPERSEDED
     assert acme.temporal.superseded_by == globex.memory_id
-    # closed where Globex begins: when it was said, not when either was read
-    assert acme.temporal.valid_to == globex.temporal.valid_from == FIVE_DAYS_AGO
+    # closed where Globex begins, which is not when either was read: the reading starts on
+    # the day its words name ("now": the day it was said, ``gapfill._day``) at the start of
+    # that day (``gapfill.candidate`` keeps a day, not an instant), and a replaced value
+    # ends where the newer one starts (``TemporalState.since``)
+    assert acme.temporal.valid_to == globex.temporal.valid_from == SAID_DAY_STARTS
 
 
 async def test_an_earlier_said_value_sent_later_does_not_replace_the_current_one(
@@ -97,9 +117,8 @@ async def test_across_conversations_too(container, uow_factory) -> None:
     """N3 with each statement in its own conversation of the user (ADR 0038). With a trained
     head, a turn kept beside its reading goes with it: it is read against the later statement
     by its reading's slot, though that reading was stored as history at once."""
-    _scripted(container, 0.97, values=("ACME", "Globex"))
     now_chat, then_chat = _chat(), _chat()
-    old = "I work at ACME Corp. My shift starts at six."
+    old = OLD
     await _sent(container, uow_factory, now_chat, [(GLOBEX, FIVE_DAYS_AGO)])
     await _sent(container, uow_factory, then_chat, [(old, FORTY_FIVE_DAYS_AGO)])
     await _assert_globex_current_acme_its_history(container, uow_factory, now_chat)
@@ -109,7 +128,9 @@ async def test_across_conversations_too(container, uow_factory) -> None:
         if m.content == old
     ]
     assert turn.temporal.status is TemporalStatus.SUPERSEDED
-    assert turn.temporal.valid_to == FIVE_DAYS_AGO
+    # the turn ends where the reading that replaced it starts: the start of the day Globex
+    # was said (as above)
+    assert turn.temporal.valid_to == SAID_DAY_STARTS
 
 
 async def test_a_batch_said_out_of_order_keeps_the_later_said_value(container, uow_factory) -> None:
@@ -132,7 +153,8 @@ async def test_without_a_later_time_the_value_read_later_replaces(
     at = FIVE_DAYS_AGO if when == "same moment" else None
     await _sent(container, uow_factory, chat, [(GLOBEX, at)])
     await _sent(container, uow_factory, chat, [(ACME, at)])
-    assert await _slot(container, uow_factory, chat, "works_at") == {
+    by = await _employers(container, uow_factory, chat)
+    assert {e: m.temporal.status for e, m in by.items()} == {
         "globex": TemporalStatus.SUPERSEDED,
         "acme corp": TemporalStatus.CURRENT,
     }
@@ -158,7 +180,7 @@ async def test_where_did_i_work_six_weeks_ago_is_still_acme(container, uow_facto
 
 
 def _meeting(container, monkeypatch, parties: int, timeout: float = 2.0) -> list[bool]:
-    """Each message's ``works_at`` reading, about to be compared with what its unit of work
+    """Each message's reading of where they work, about to be compared with what its unit of work
     read, waits up to ``timeout`` for ``parties`` of them to get there: side by side, each
     compares itself with a store the others have not committed to. Whether each one waited in
     vain (another was held back), in order of arrival."""
@@ -168,7 +190,7 @@ def _meeting(container, monkeypatch, parties: int, timeout: float = 2.0) -> list
     everyone = asyncio.Event()
 
     async def meet(candidate, existing, ctx):
-        if candidate.predicate == "works_at":
+        if candidate.category == "attribute":
             n = len(arrived)
             arrived.append(False)
             if n + 1 == parties:

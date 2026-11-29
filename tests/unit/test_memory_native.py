@@ -22,6 +22,7 @@ from memory_service.modules.memory.native import (
     NativeMemoryIntelligence,
     normalize,
     parse_date,
+    self_description,
     split_clauses,
     split_sentences,
     strip_turn_prefix,
@@ -63,6 +64,14 @@ async def _extract(native, text, **kw):
     return [
         await native.classify(c, kw.get("ctx", CTX))
         for c in await native.extract(_obs(text, **kw), kw.get("ctx", CTX))
+    ]
+
+
+async def _said(native, text, **kw):
+    """The message as said (``said``): with no model, all that is kept of it (ADR 0056)."""
+    return [
+        await native.classify(c, kw.get("ctx", CTX))
+        for c in await native.said(_obs(text, **kw), kw.get("ctx", CTX))
     ]
 
 
@@ -113,7 +122,7 @@ def test_sentence_boundaries_preserve_substantive_non_latin_text(text, expected)
 )
 async def test_short_statements_survive_as_source_observations(native, text):
     assert split_sentences(text) == [text]
-    candidates = await _extract(native, text)
+    candidates = await _said(native, text)
     retained = [candidate for candidate in candidates if candidate.category == "verbatim_turn"]
     assert len(retained) == 1
     assert retained[0].content == text
@@ -214,14 +223,11 @@ async def test_extraction_rules(native, text, mtype, predicate, obj) -> None:
     [c] = _extracted(cands)
     assert c.memory_type is mtype and c.predicate == predicate and c.object == obj
     assert c.evidence[0].message_id == "msg_1" and c.evidence[0].source_type == "message"
-    # A lasting reading (an attribute, a preference, a standing rule) holds the user's words
-    # for good, so the turn of the same words is not stored twice; any other reading has the
-    # turn kept beside it, last, with the same source.
-    turns = [v for v in cands if v.category == "verbatim_turn"]
-    if mtype in (MemoryType.USER, MemoryType.PREFERENCE):
-        assert turns == []
-    else:
-        assert [(v.content, v.evidence) for v in turns] == [(text, c.evidence)]
+    # the turn as said is the provider's ``said`` (with no model, all that a person's message
+    # keeps: ADR 0056), with the same source; the rules' reading carries none of it
+    assert [v for v in cands if v.category == "verbatim_turn"] == []
+    turns = await _said(native, text)
+    assert [(v.content, v.evidence[0].message_id) for v in turns] == [(text, "msg_1")]
 
 
 async def test_extraction_skips_noise_and_questions(native) -> None:
@@ -253,20 +259,13 @@ async def test_extraction_kinds_and_temporal(native) -> None:
     assert event[0].memory_type is MemoryType.EPISODIC
     multi = await _extract(native, "My name is Amit and my timezone is CET. I prefer tea.")
     assert [c.predicate for c in _extracted(multi)] == ["name", "timezone", "prefers"]
-    # The turn itself is kept alongside the facts, last, so ranking prefers the parsed fact
-    # over the transcript it came from.
-    #
-    # This used to hold only OUTSIDE a thread: inside one the turn was dropped on the theory
-    # that the thread already kept it. It does - for storage, not for search - and measured
-    # on LoCoMo in the production shape that cost 57 points of answer recall (0.2026 against
-    # 0.7768) and took evidence recall from 0.9785 to 0.6996. Both contexts now keep it, so
-    # the two halves of this assertion are deliberately identical.
-    assert [c.predicate for c in multi][-1] == "said"
+    # the rules read no turn: the turn as said is ``said``'s, in a thread and out of one
+    assert "said" not in [c.predicate for c in multi]
     threadless = CTX.model_copy(update={"thread_id": None})
-    loose = await _extract(
+    loose = await _said(
         native, "My name is Amit and my timezone is CET. I prefer tea.", ctx=threadless
     )
-    assert [c.predicate for c in loose][-1] == "said"
+    assert [c.predicate for c in loose] == ["said"]
     proc = await _extract(
         native, "To deploy the API, run make release and then check the dashboard."
     )
@@ -315,10 +314,15 @@ async def test_classification_defaults_and_hints(native) -> None:
 # --- consolidation ------------------------------------------------------------------------
 
 
+async def _read(native, text: str):
+    """What the rules read of ``text`` and the turn as said, last."""
+    return [*await _extract(native, text), *await _said(native, text)]
+
+
 async def _consolidate(native, existing_text: str, incoming_text: str):
     now = datetime.now(UTC)
-    existing = [build_memory(c, CTX, now=now) for c in await _extract(native, existing_text)]
-    cand = (await _extract(native, incoming_text))[0]
+    existing = [build_memory(c, CTX, now=now) for c in await _read(native, existing_text)]
+    cand = (await _read(native, incoming_text))[0]
     return await native.consolidate(cand, existing, CTX), existing
 
 
@@ -506,7 +510,7 @@ async def test_managing_preferring_and_a_question_are_no_lasting_preference(nati
     found = await native.extract(_obs(text), CTX)
     assert not [c for c in found if c.category == "preference" and c.predicate == "cares_about"]
     if "?" not in text:
-        assert [c for c in found if c.category == "verbatim_turn"]
+        assert [c for c in await native.said(_obs(text), CTX) if c.category == "verbatim_turn"]
 
 
 @pytest.mark.parametrize(
@@ -528,8 +532,10 @@ async def test_managing_preferring_and_a_question_are_no_lasting_preference(nati
     ],
 )
 async def test_what_the_user_says_of_their_own_setup_is_a_self_description(native, text) -> None:
-    cands = await _extract(native, text)
-    assert any(c.self_description for c in cands), [(c.category, c.predicate) for c in cands]
+    """The rules' reading of a self-description (what an event or feedback still goes
+    through); a person's message is kept as said with no such mark (ADR 0056)."""
+    assert self_description(text, native.labeller.lexical(text))
+    assert not any(c.self_description for c in await native.said(_obs(text), CTX))
 
 
 @pytest.mark.parametrize(
@@ -544,6 +550,7 @@ async def test_what_the_user_says_of_their_own_setup_is_a_self_description(nativ
     ],
 )
 async def test_questions_rules_requests_and_events_are_no_self_description(native, text) -> None:
+    assert not self_description(text, native.labeller.lexical(text))
     assert not any(c.self_description for c in await _extract(native, text))
 
 

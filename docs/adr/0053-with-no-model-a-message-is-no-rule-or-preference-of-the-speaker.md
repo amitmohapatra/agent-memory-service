@@ -1,6 +1,6 @@
 # ADR 0053: With no model, a person's message is no rule or preference of theirs; an agent's note gives way to their words
 
-**Status:** accepted; amends 0047 ("A tenant with no model") and 0050 (statements)
+**Status:** accepted; amends 0047 ("A tenant with no model") and 0050 (statements); its no-model half superseded by 0056 (recall-only)
 
 ## Context
 

@@ -143,7 +143,8 @@ async def test_a_message_the_model_reads_becomes_facts_in_its_language(lang: str
 
 async def test_without_a_key_a_foreign_message_is_kept_verbatim() -> None:
     native = NativeMemoryIntelligence(MemoryIntelligenceSettings())
-    candidates = await native.extract(_obs(FIXTURES["ja"][0]), CTX)
+    assert await native.extract(_obs(FIXTURES["ja"][0]), CTX) == [], "no rule reads it"
+    candidates = await native.said(_obs(FIXTURES["ja"][0]), CTX)
     assert [c.category for c in candidates] == ["verbatim_turn"]
 
 
@@ -194,7 +195,9 @@ def test_an_identifier_is_exact_in_any_language_and_english_still_routes() -> No
 async def _memory(text: str):
     native = NativeMemoryIntelligence(MemoryIntelligenceSettings())
     observation = _obs(text)
-    candidate = await native.classify((await native.extract(observation, CTX))[0], CTX)
+    # the rules' reading, else the turn as said (a person's message keeps only that, ADR 0056)
+    made = await native.extract(observation, CTX) or await native.said(observation, CTX)
+    candidate = await native.classify(made[0], CTX)
     memory = build_memory(candidate, CTX, now=NOW)
     memory.system_metadata["visibility_keys"] = ["tenant:acme"]
     return memory

@@ -87,8 +87,8 @@ already paid for each message.
 ## What it does not change
 
 - A tenant with no model: the patterns read every message, and the three cases above stay as
-  they were. (Amended by ADR 0053: with no model a message is no rule, instruction or
-  preference of the person's.)
+  they were. (Amended by ADR 0053, then ADR 0056: with no model a person's message is
+  kept as said and nothing is read from it.)
 - An event, an import and a feedback note are read by the patterns as before, with or
   without a model: a rule-like line in an event still becomes a rule of its user.
 - What was stored before: rules and attributes already made from pasted text stay until they

@@ -25,10 +25,11 @@ would go with the request.
     uv run python -m memory_service.tools.clean_up --tenant acme [--user u1] \\
         [--before 2026-11-27] [--limit 500] [--apply]
 
-A statement keeps the turn as said and what was read of who the person is, and a rule,
-instruction or preference made of it only when the model reads one of the person's in the same
-words: "Keep it up!" said to a friend, "My manager says: always cc her on reports" are
-statements, and the patterns made each a rule or instruction of the person who said it.
+A statement keeps the turn as said, and what the patterns read of it only where the model
+reads it in the same words - a rule, instruction or preference as one of the person's own:
+"Keep it up!" said to a friend, "My manager says: always cc her on reports" and "Priya's card
+says: My email is priya@example.com." are statements, and the patterns made each a rule,
+instruction or e-mail address of the person who said it (ADR 0053, 0056).
 
 Without ``--apply`` nothing changes: the report says what would be forgotten. It only
 removes: nothing is added or reworded. A message the model may not read, or does not answer for, is left
@@ -81,7 +82,7 @@ class CleanUpReport:
     applied: bool = False
     #: messages the model read again
     read: int = 0
-    #: of those, statements: the turn as said and what was read of who the person is stay
+    #: of those, statements: the turn as said stays
     kept: int = 0
     #: messages the model may not read or did not answer for: left as they are
     unread: int = 0
@@ -194,8 +195,8 @@ async def _one(
     report: CleanUpReport,
 ) -> None:
     """Read one message again and forget what was made from it that the model's reading does
-    not say: all of it when the message is no statement; of a statement, a rule, instruction
-    or preference of the person's that the model does not read in the same words."""
+    not say: all of it when the message is no statement; of a statement, everything but the
+    turn as said that the model does not read in the same words."""
     async with container.services.uow_factory() as uow:
         observation = await uow.observations.get(tenant_id, observation_id)
     if observation is None:
@@ -211,7 +212,7 @@ async def _one(
     ctx = context_from_observation(observation).model_copy(update={"administers_tenant": True})
     forgets = False
     for memory_id, category, content in made:
-        if statement and category not in STANDING:
+        if statement and category == VERBATIM_TURN:
             continue
         if _confirmed(category, content, gaps):
             report.confirmed += 1

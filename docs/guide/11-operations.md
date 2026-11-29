@@ -56,7 +56,8 @@ flowchart LR
 harness registers each agent's endpoint and the service calls that agent's model. The
 service's own endpoint, for agents that registered none, is any OpenAI-compatible API (a
 Bifrost gateway: `deploy/bifrost/README.md`), given by `LLM_BASE_URL` and the other `LLM_*`
-(chapter 8). With neither, the service runs complete.
+(chapter 8). With neither, the service runs, recall-only: it keeps each message as said and
+retrieves it, and reads nothing from it (ADR 0056). Production needs a model.
 
 **The image** (`deploy/Dockerfile`): `runtime` is Python 3.12 slim with the extras named by
 the `EXTRAS` build argument — `gcp models docling` by default, because the default parser is
@@ -279,8 +280,10 @@ A tenant that opts into `memory_restatement` restates earlier turns with
 `python -m memory_service.tools.restate --tenant <id> [--limit N] [--force]` (ADR 0027).
 
 **Clean-up after turning a model on.** Messages stored before a model read them were read by
-the word patterns: pasted text became its user's rules, and requests were kept as things they
-said. `python -m memory_service.tools.clean_up --tenant <id> [--user <id>] [--before
+the word patterns: pasted text became its user's rules and profile ("Please summarise this
+bio: ... My email is ..." its e-mail), a friend's "Keep it up!" an instruction, and requests
+were kept as things they said. A recall-only service (ADR 0056) adds no more of them, and
+keeps what it holds until this runs. `python -m memory_service.tools.clean_up --tenant <id> [--user <id>] [--before
 YYYY-MM-DD] [--limit N]` reads them again with the model and reports what it would forget;
 `--apply` forgets it, through the same path as a person's "forget this". One model call per
 message, on the tenant's own policy and the author's key; run it again for the messages it

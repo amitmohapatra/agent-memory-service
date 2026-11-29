@@ -52,3 +52,35 @@ def test_a_stand_in_classifier_is_declared_degraded(make_settings, make_override
     ) as client:
         body = client.get("/version", headers=HEADERS).json()
     assert any("nli" in note for note in body["degraded"]), body["degraded"]
+
+
+@pytest.mark.parametrize("endpoint", [None, "http://127.0.0.1:9/v1"])
+def test_a_service_with_no_model_says_its_memory_is_recall_only(
+    make_settings, make_overrides, endpoint
+) -> None:
+    """With no model memory keeps each message as said and reads nothing from it (ADR 0056):
+    an operator reads that where the service says what it runs, not in a design document."""
+    settings = make_settings(**({"LLM_BASE_URL": endpoint} if endpoint else {}))
+    with TestClient(
+        create_app(settings, overrides=make_overrides()), raise_server_exceptions=False
+    ) as client:
+        body = client.get("/version", headers=HEADERS).json()
+    noted = [n for n in body["degraded"] if n.startswith("memory: recall-only")]
+    if endpoint is None:
+        assert body["providers"]["llm"] == "disabled" and noted, body["degraded"]
+    else:
+        assert body["providers"]["llm"] != "disabled" and not noted, body["degraded"]
+
+
+def test_a_service_whose_only_model_an_agent_may_bring_says_it_is_recall_only_until_then(
+    make_settings, make_overrides
+) -> None:
+    """The product's default: no endpoint of its own, and an agent or its tenant may register
+    one. Until one does, nothing reads a message, and the service said nothing of it."""
+    settings = make_settings(models={"llm": {"accept_agent_endpoints": True}})
+    with TestClient(
+        create_app(settings, overrides=make_overrides()), raise_server_exceptions=False
+    ) as client:
+        body = client.get("/version", headers=HEADERS).json()
+    noted = [n for n in body["degraded"] if n.startswith("memory: recall-only")]
+    assert noted and "registers a model endpoint" in noted[0], body["degraded"]

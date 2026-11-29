@@ -23,10 +23,11 @@ from sqlalchemy import text
 from memory_service import __version__
 from memory_service.application.container import Overrides, build_container
 from memory_service.domain.context import MemoryExecutionContext
-from memory_service.domain.enums import ObservationKind
+from memory_service.domain.enums import MemoryType, ObservationKind
 from memory_service.modules.jobs.registry import register_handlers
 from tests.conftest import DB_URL
 from tests.integration.conftest import PG_AVAILABLE, TABLES
+from tests.support_llm import reads
 
 pytestmark = [pytest.mark.contract]
 
@@ -69,7 +70,7 @@ PROFILES: dict[str, tuple[dict, Overrides]] = {
         },
         Overrides(cache="memory", tasks="memory", search="memory", blob="memory"),
     ),
-    # no generative model at all - the rule-based path has to carry the service
+    # no generative model at all: memory is recall-only (ADR 0056), each message kept as said
     "no-llm": (
         {"models": {"llm": {"enabled": False}}},
         Overrides(cache="memory", tasks="memory", search="memory", blob="memory"),
@@ -121,6 +122,10 @@ async def test_the_profile_wires_and_can_answer(profile, make_settings, tmp_path
             tenant_id="acme", user_id=f"u-{uuid.uuid4().hex[:6]}", workspace_id="ws1"
         )
         fact = "My timezone is Europe/Berlin."
+        if name != "no-llm":
+            # a model reads who the person is (the scripted one: no endpoint is reachable
+            # here); with none, memory is recall-only (ADR 0056) and nothing is read
+            reads(container, profiles=[fact])
         uow_factory = container.services["uow_factory"]
         async with uow_factory() as uow:
             await submit_observation(uow, ctx, kind=ObservationKind.MESSAGE, content=fact)
@@ -131,8 +136,14 @@ async def test_the_profile_wires_and_can_answer(profile, make_settings, tmp_path
         async with uow_factory() as uow:
             memories = await container.services["memory"].list_memories(uow, ctx)
         assert memories, f"{name}: an observation produced no memory"
-        assert any("berlin" in (m.object or "").lower() for m in memories), (
-            f"{name}: the fact was stored but not extracted"
-        )
+        if name == "no-llm":
+            assert [(m.content, m.system_metadata.get("category")) for m in memories] == [
+                (fact, "verbatim_turn")
+            ], f"{name}: the message is kept as said, and nothing is read from it"
+            return
+        # a model's reading is kept in its words, not as a pattern's slot (``object``)
+        assert any(
+            m.memory_type is MemoryType.USER and "berlin" in m.content.lower() for m in memories
+        ), f"{name}: the fact was stored but not read"
     finally:
         await container.close()

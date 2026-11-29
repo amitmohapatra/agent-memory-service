@@ -273,25 +273,28 @@ budget (`docs/MEASUREMENTS.md` §8.4).
 
 ---
 
-## Running without an LLM
+## Running without an LLM: recall-only
 
-This is a supported mode: leave `LLM_BASE_URL` unset and set
+Production needs a model for memory. Leave `LLM_BASE_URL` unset and set
 `MEMORY__MODELS__LLM__ACCEPT_AGENT_ENDPOINTS=false`, and no model call is ever made (with only
-`LLM_BASE_URL` unset, an agent that registers an endpoint still gets one). Every use above falls back to its deterministic path, every gate in chapter 12 runs
-this way, and the `/v1/context` latency figures in chapter 4 are with the model off. What
-changes:
+`LLM_BASE_URL` unset, an agent that registers an endpoint still gets one): memory is then
+**recall-only** (ADR 0056). Every gate in chapter 12 runs this way, and the `/v1/context`
+latency figures in chapter 4 are with the model off. `/version` lists "memory: recall-only"
+in `degraded`, and the API logs `memory.recall_only` at startup; with only `LLM_BASE_URL`
+unset, both say "recall-only until an agent or its tenant registers a model endpoint".
 
 | Without a model | Still there |
 |---|---|
-| English sentences no rule matches produce no fact; non-English messages produce no typed facts | the verbatim turn, indexed in both dense spaces and BM25, so the text is still retrievable in any language |
-| graph relations are the rule-found ones only | the document business grammar, memory triples, mentions, tool edges |
-| summaries are extractive or templated | thread summaries, profile blocks, entity summaries — all still written |
+| nothing is read from a person's message: no rule, preference, attribute (e-mail, role, employer, timezone) or description of them, so no profile of the person from their messages | the message as said, indexed in both dense spaces and BM25, dated, retrievable in any language; a correction found beside what it corrects |
+| graph relations from a person's messages | the document business grammar, events', imports' and stated memories' triples, mentions, tool edges |
+| summaries are extractive or templated | thread summaries, entity summaries |
 | borderline claims stay `borderline` | NLI, citation checks and the contradiction scan |
-| no reflection insights or memory connections | consolidation, superseding, forgetting |
+| no reflection insights or memory connections | consolidation, superseding and forgetting of what is stated or recorded |
 
-The README states the boundary exactly: "Model-free operation is a supported mode, not a claim
-of equal answer accuracy." Generated-answer accuracy with the current write path has not been
-measured either way ([README status](../../README.md#status-read-this-before-you-trust-a-number)).
+A memory stated through the API (`remember`, an agent's `memory_remember`) is kept as stated
+either way. The README states the boundary exactly: "Model-free operation is a supported mode,
+not a claim of equal answer accuracy." Generated-answer accuracy with the current write path
+has not been measured either way ([README status](../../README.md#status-read-this-before-you-trust-a-number)).
 
 ### Opting in: `memory_restatement`
 

@@ -1,10 +1,12 @@
 """A user restating what they said, in other words, keeps one memory of it; two different facts
 keep two. Through the real write path (the hard extraction eval's ``dup-1`` and ``dup-2``).
 
-"I live in Leeds." is read as an attribute, anchored to the user; "Leeds is where I live now,
-by the way." as a fact anchored to the conversation, with the same audience (the user). Compared only within its own anchor, the restatement became a second memory. The
-hermetic suite's encoder and NLI head are stand-ins that read no meaning, so the provider gets
-the frozen models' scores for these sentences; the thresholds are the real ones.
+The statements are events recorded for the user: with no model a person's own message is
+kept as said and nothing is read from it (ADR 0056), and the rules' reading and
+consolidation are what events still go through. Compared only within its own anchor, a
+restatement became a second memory. The hermetic suite's encoder and NLI head are stand-ins
+that read no meaning, so the provider gets the frozen models' scores for these sentences;
+the thresholds are the real ones.
 """
 
 from __future__ import annotations
@@ -15,6 +17,7 @@ from collections.abc import Sequence
 import pytest
 
 from memory_service.domain.context import MemoryExecutionContext
+from memory_service.domain.enums import ObservationKind
 from memory_service.ports.models import NLIScore
 from tests.integration.test_memory import _memories, _observe
 
@@ -68,7 +71,7 @@ async def _readings(container, uow_factory, pair: tuple, user: str) -> list[str]
     frozen = Frozen(*pair)
     provider.embedding, provider.nli = frozen, frozen
     for text in pair[:2]:
-        await _observe(container, uow_factory, ctx, text)
+        await _observe(container, uow_factory, ctx, text, kind=ObservationKind.EVENT)
     return [
         m.content
         for m in await _memories(uow_factory, ctx, container)

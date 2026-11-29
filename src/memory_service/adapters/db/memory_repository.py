@@ -506,12 +506,21 @@ class SqlMemoryRepository:
         if not memory_ids:
             return []
         newer = MemoryRow.system_metadata["replaced_by"]["memory_id"].astext
+        ids = list(memory_ids)
         rows = (
             await self.s.scalars(
                 select(MemoryRow).where(
                     MemoryRow.tenant_id == tenant_id,
-                    MemoryRow.system_metadata.has_key("replaced_by"),
-                    newer.in_(list(memory_ids)),
+                    or_(
+                        and_(MemoryRow.system_metadata.has_key("replaced_by"), newer.in_(ids)),
+                        # closed by consolidation: superseded, and no reason a person or an
+                        # agent gave (an edit's own version is not undone by forgetting it)
+                        and_(
+                            MemoryRow.superseded_by.in_(ids),
+                            ~MemoryRow.system_metadata.has_key("replaced_by"),
+                            ~MemoryRow.system_metadata.has_key("supersede_reason"),
+                        ),
+                    ),
                 )
             )
         ).all()

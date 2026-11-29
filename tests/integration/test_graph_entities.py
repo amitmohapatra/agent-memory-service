@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from memory_service.domain.enums import ObservationKind
 from memory_service.domain.errors import NotFound
 from memory_service.domain.ids import new_id
 from memory_service.modules.graph.summaries import EntitySummaries
@@ -150,7 +151,7 @@ async def test_the_budgeted_traversal_is_bounded_by_the_server(container) -> Non
 
 async def test_query_exposes_layers_and_knowledge_time(container, uow_factory) -> None:
     ctx = U1.model_copy(update={"thread_id": new_id("thread")})
-    await _observe(container, uow_factory, ctx, "I work at ACME Corp.")
+    await _observe(container, uow_factory, ctx, "I work at ACME Corp.", ObservationKind.EVENT)
     graph = container.services["graph"]
     everything = await graph.query(ctx, entities=["ACME Corp"])
     assert {r.layer for r in everything.relations} >= {"entity"}
@@ -166,8 +167,8 @@ async def test_enrichment_fills_summaries_and_the_profile_reads_them(
     container, uow_factory
 ) -> None:
     ctx = U1.model_copy(update={"thread_id": new_id("thread")})
-    await _observe(container, uow_factory, ctx, "I work at ACME Corp.")
-    await _observe(container, uow_factory, ctx, "I work at Globex now.")
+    await _observe(container, uow_factory, ctx, "I work at ACME Corp.", ObservationKind.EVENT)
+    await _observe(container, uow_factory, ctx, "I work at Globex now.", ObservationKind.EVENT)
     graph = container.services["graph"]
     [user] = [e for e in await graph.search_entities(ctx, query="user:u1") if e.name == "user:u1"]
     assert "works at" in user.summary and "Globex" in user.summary.title()

@@ -4,7 +4,11 @@ A subject respelled ("FORKLIFT-4", "Forklift 4"), abbreviated ("PO-4471", "purch
 4471") or abbreviated the tenant's own way (defined once, in an earlier message) reinforces
 the memory it names - also when that memory is older than the newest rows consolidation
 reads, because candidates are looked up by every spelling the matcher allows. Another
-identifier never does."""
+identifier never does.
+
+The statements are events recorded for the user: the matcher reads what the word patterns
+read, and with no model a person's own message is kept as said with nothing read from it
+(ADR 0056); an event is still read by the patterns (it follows its user, ADR 0043)."""
 
 from __future__ import annotations
 
@@ -24,7 +28,7 @@ OPS = MemoryExecutionContext(tenant_id="acme", user_id="ops1", workspace_id="ws1
 async def _observe(container, uow_factory, ctx, content) -> None:
     register_handlers(container)
     async with uow_factory() as uow:
-        await submit_observation(uow, ctx, kind=ObservationKind.MESSAGE, content=content)
+        await submit_observation(uow, ctx, kind=ObservationKind.EVENT, content=content)
         await uow.commit()
     await container.tasks.drain()  # process_observation
     await container.tasks.drain()  # memory.index

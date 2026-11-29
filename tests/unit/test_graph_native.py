@@ -46,7 +46,9 @@ async def _memory(text: str, ctx=CTX):
         message_id="msg_1",
         occurred_at=NOW,
     )
-    cand = await native.classify((await native.extract(obs, ctx))[0], ctx)
+    # the rules' reading, else the turn as said (a person's message keeps only that, ADR 0056)
+    made = await native.extract(obs, ctx) or await native.said(obs, ctx)
+    cand = await native.classify(made[0], ctx)
     mem = build_memory(cand, ctx, now=NOW)
     mem.system_metadata["visibility_keys"] = keys_for(scope_for(cand, ctx), mem.visibility, ctx)
     return mem

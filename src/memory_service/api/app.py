@@ -23,6 +23,7 @@ from memory_service.application.container import (
 )
 from memory_service.config import constants
 from memory_service.config.settings import Settings, get_settings
+from memory_service.modules.llm.policy import recall_only
 from memory_service.observability.logging import configure_logging, get_logger
 from memory_service.observability.metrics import mark_process_dead
 from memory_service.observability.tracing import configure_tracing
@@ -74,6 +75,8 @@ def create_app(
         )
         await _warm_encoders(app.state.container)
         log.info("app.started", version=__version__, environment=settings.service.environment)
+        if mode := recall_only(settings.llm):
+            log.warning("memory.recall_only", detail=mode)
         try:
             yield
         finally:

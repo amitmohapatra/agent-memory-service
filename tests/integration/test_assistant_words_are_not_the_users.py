@@ -16,7 +16,7 @@ import pytest
 from memory_service.domain.enums import MemoryType, MessageRole
 from tests.integration.test_memory import _memories
 from tests.integration.test_statements_follow_the_user import _chat, _say
-from tests.support_llm import reading
+from tests.support_llm import as_the_patterns_stored, reading
 
 pytestmark = pytest.mark.integration
 
@@ -46,8 +46,9 @@ async def test_an_assistants_message_is_not_the_users_statement(
     for said, replied in zip(USER_SAID, ASSISTANT_SAID, strict=True):
         # the rule and the preference as a model reads them; what they say of their work as
         # it is kept with no model
-        if said == USER_SAID[1]:
-            await _say(container, uow_factory, chat, said)
+        if said == USER_SAID[1]:  # as a store written before recall-only marked it
+            with as_the_patterns_stored(container):
+                await _say(container, uow_factory, chat, said)
         else:
             with reading(container, rules=USER_SAID[:1], preferences=USER_SAID[2:]):
                 await _say(container, uow_factory, chat, said)

@@ -37,7 +37,6 @@ from memory_service.domain.ids import content_hash
 from memory_service.domain.memory import (
     VERBATIM_TURN,
     CanonicalMemory,
-    lasting,
     unverified_representation,
 )
 from memory_service.domain.observation import Observation
@@ -663,13 +662,14 @@ class NativeMemoryIntelligence:
     async def said(
         self, observation: Observation, ctx: MemoryExecutionContext
     ) -> list[MemoryCandidate]:
-        """A person's message as it was said, for a reader other than the patterns (the
-        model, ``modules.memory.gapfill``): every piece of the turn (``_verbatim``), whatever
-        a pattern would have read from it. It carries the change it makes to what was said
-        before - a correction, a status, a start or an end, which the replacement of earlier
-        statements and the search read - and nothing of what it says about its speaker:
-        whether it is their rule or describes them is that reader's to say, so a turn of
-        pasted instructions is not a rule of the person who pasted them."""
+        """A person's message as it was said: beside the model's reading of it
+        (``modules.memory.gapfill``), and with no model all that is kept of it (ADR
+        0056). Every piece of the turn (``_verbatim``), whatever a pattern would read. It
+        carries the change it makes to what was said before - a correction, a status, a
+        start or an end, which the replacement of earlier statements and the search read -
+        and nothing of what it says about its speaker: whether it is their rule or describes
+        them is a model's to say, so a pasted bio is not the profile of the person who
+        pasted it."""
         text = observation.content.strip()
         if observation.hints.skip_extraction or not text:
             return []
@@ -760,38 +760,6 @@ class NativeMemoryIntelligence:
                     continue
                 seen.add(key)
                 out.append(cand)
-        # Kept beside a rule's reading in the same words unless that reading is lasting
-        # (``domain.memory.lasting``: a profile attribute, a preference, a standing rule),
-        # which already keeps the words for good and is superseded when they change. Any
-        # other reading is not the turn: a task or an instruction lapses in seven days, a
-        # fact can be merged into older wording or fade unused, and none is restated or
-        # keyed with the question it answers. Dropping the turn whenever a rule matched all
-        # of it lost exactly the single-sentence statements users ask back for: "All
-        # seasonal merchandise must go to Facility B" became a seven-day task and nothing
-        # else. Retrieval gives the twins one slot (``engine._twin_context``).
-        held = {
-            normalized_hash(c.content)
-            for c in out
-            if lasting(c.category, c.memory_type, c.lifetime)
-        }
-        # the turn carries the kind of its most telling sentence ("No, our system was
-        # updated. We now use /shrinkage." is a correction as a whole)
-        turn_kind = most_salient(label.kind for label in labels)
-        standing = any(standing_instruction(label) for label in labels)
-        described = any(
-            self_description(s, label) for s, label in zip(sentences, labels, strict=True)
-        )
-        out.extend(
-            turn.model_copy(
-                update={
-                    "statement_kind": turn_kind,
-                    "standing_instruction": standing,
-                    "self_description": described,
-                }
-            )
-            for turn in self._verbatim(text, observation, ctx, evidence)
-            if normalized_hash(turn.content) not in held
-        )
         return out
 
     def _verbatim(

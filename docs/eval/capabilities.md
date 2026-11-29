@@ -438,6 +438,81 @@ Most failures have the same few causes:
 - **Forgetting.** In a same session, the context keeps the removal and drops the replacement. For example, it carries "GEN-T1 has been removed" but not `UPS-4`.
 - **Scale is 0 on every surface.** The monthly records are multi-line, and extraction stores single-line memories rather than the records, so no period label (evidence) comes back. Writing the scale tenant made about 70,000 memories out of 8,938 turns. Graph enrichment then drains at about 30 jobs per minute per tenant and was still hours behind when the questions started. That backlog sits on the shared worker's `graph` queue. The eval records it and does not wait it out.
 
+### No model: before and after recall-only (ADR 0056, 2026-11-29)
+
+With no model a person's message is kept as said and nothing is read from it (ADR 0056); the
+word patterns had read attributes and descriptions of the person out of it. One `nollm` run
+on each side, same harness and host: English, every capability but scale, the context in a
+new session (1,060 phrasings), a hashed encoder in both arms (the frozen encoders were not on
+the host) and the lexical NLI stand-in - so read the differences, not the levels, and none of
+it was tuned.
+
+| Capability | before (`1cce2db`) | after (recall-only) | change |
+|---|---|---|---|
+| single_fact_recall | 0.92 | 0.92 | 0.00 |
+| multi_hop | 0.72 | 0.70 | -0.02 |
+| temporal_recency | 0.11 | 0.12 | +0.01 |
+| update_contradiction | 0.24 | 0.14 | **-0.10** |
+| abstention | 0.58 | 0.58 | 0.00 |
+| forgetting_decay | 0.01 | 0.01 | 0.00 |
+| procedural_skill | 0.67 | 0.67 | 0.00 |
+| test_time_learning | 0.85 | 0.85 | 0.00 |
+| implicit_personalization | 0.94 | 0.81 | **-0.13** |
+| explicit_personalization | 0.65 | 0.65 | 0.00 |
+| macro | 0.570 | 0.545 | -0.024 |
+
+Implicit personalization most likely drops because a trait the patterns read from a person's message (a
+role, a setup) was a line of the profile the context led with; now only the message itself
+can reach the request. Update and contradiction most likely drop because a value the patterns read was
+replaced by the next one, so the context served only the newer; now both messages are kept as
+said, dated, and the older one is no longer marked as replaced. Explicit personalization does
+not move: since ADR 0053 no rule or preference was read without a model.
+
+### With a model: main against recall-only (2026-11-29)
+
+The `llm` sample (English, one scenario per domain, three phrasing kinds, three surfaces; 441
+records per arm), one run per arm on the same host and private stack: real encoders and NLI
+head, the tenant's model policy as `_modes.json` gives it, one gateway model. Main is
+`2bbe3f8`; the branch is recall-only with the profile, slot-kind and claim fixes. Context in a
+new session:
+
+| Capability | main | branch |
+|---|---|---|
+| single_fact_recall | 0.80 | 0.80 |
+| multi_hop | 0.80 | 0.80 |
+| temporal_recency | 0.80 | 0.80 |
+| update_contradiction | 0.53 | 0.53 |
+| abstention | 0.67 | 0.67 |
+| forgetting_decay | 0.60 | 0.80 |
+| procedural_skill | 1.00 | 1.00 |
+| test_time_learning | 1.00 | 1.00 |
+| implicit_personalization | 0.47 | 0.47 |
+| explicit_personalization | 1.00 | 1.00 |
+| macro | 0.767 | 0.787 |
+
+Paired by record, 11 of 441 differ, all in the branch's favour, in two scenarios.
+`forget-field-temp-generator` (9 records): main's write of the scenario's last two turns ran
+past a database statement budget (504) under the run's load, so main held neither "UPS-4 ...
+on mains power" nor "the temporary generator GEN-T1 has been removed" - a run artifact, not
+the product. `temporal-personal-reading`, same session (2 records): neither arm closed "The
+speaker is currently reading Dune" when "I finished Dune last night" was read (no model update
+named it); main's context left the finish out of the same-session answer, the branch's
+brought it - run-to-run spread in what the model read and what was ranked, not a change of
+this branch. The loss with no model (above) does not carry over when a model reads.
+
+### Known miss: a model-named update the head does not read as a contradiction (2026-11-29)
+
+Haiku through the service, with the real NLI head (fp32 mDeBERTa, 2026-11-29), the corpus's
+`correction` case: "I prefer email updates." then, in the next conversation, "Actually, not
+email - I prefer Slack updates." The model read the second message as an update of the first
+(`op: update`, `target: 1`, "prefers to receive updates by Slack."), and the head scored the
+pair at 0.22 contradiction (0.18 the other way): below the change bar (0.4) a named update
+needs, so nothing is replaced and the old preference stays current and unmarked. The context
+still shows it only as "earlier:" beside the new one, from the preferences section's
+same-subject reading of the words (`context.standing._superseded`), not from the store. The
+store-judging check reports this case WRONG. Whether a model-named update decides on its own
+is part of a pending decision on models and rules; the replacement bars are unchanged.
+
 ## Known gaps
 
 These are what the baseline measured, recorded for the blocks that will close them. Each

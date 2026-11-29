@@ -7,6 +7,30 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Changed (service): with no model, memory is recall-only (ADR 0056)
+
+- **A person's message with no model is kept as said and retrieved, and nothing is read from
+  it** - no e-mail, role, employer, timezone or description of the person either, on top of
+  the rules and preferences ADR 0053 stopped. No profile of the person is built from their
+  messages: a pasted bio's e-mail was the person's, "My sister lives in Paris" their setup,
+  and "my flight is on March 12" stayed a profile line after they corrected it. Production
+  needs a model; `/version`'s `degraded` and the startup log (`memory.recall_only`) say when
+  the service runs without one.
+- **The model path keeps the said order and the slot's one value.** A model's reading
+  replaces only what was said before it (an older value read later closed the newer one);
+  two of a user's conversations read side by side compare their readings (both values stayed
+  current); the turn a replaced reading was read from is marked an earlier value (its old
+  words answered as current).
+- **Forgetting a statement reopens what consolidation closed for it**, as it did what the
+  replacement path closed: a pasted e-mail had taken the person's own e-mail's slot.
+- **A new value of who the person is takes the old one's place.** The `user` block leaves
+  out a memory a later statement replaced (an earlier value is no line of it); a model's
+  update keeps the type of what it updates ("works at Globex", typed a fact, left the block
+  with no employer); and a change kept in the model's fuller words is judged by its own claim
+  (the old employer stayed current at the head's 0.53 for "moved to Globex in October 2026").
+- **The clean-up reads every pattern reading of a statement**: an attribute too stays only
+  where the model reads it in the same words.
+
 ### Changed (service, SDK 0.6.18): a context answers with what is ready at its deadline (ADR 0055)
 
 - **A context that reaches its deadline is answered 200 with the parts that are ready**,

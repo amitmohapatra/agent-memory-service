@@ -67,7 +67,6 @@ from memory_service.modules.memory.referred import referred_turn
 from memory_service.modules.memory.replacement import CrossConversationReplacement
 from memory_service.modules.memory.restatement import restate
 from memory_service.modules.memory.revisions import bump_memory_revisions
-from memory_service.modules.memory.statements import RULE_KINDS
 from memory_service.modules.memory.subjects import SubjectMatcher
 from memory_service.modules.memory.temporal import dated_mentions
 from memory_service.observability.logging import get_logger
@@ -371,19 +370,6 @@ def _told(observation: Observation) -> bool:
 
 #: What only a person's own words make: their rules, preferences and who they are.
 PERSONS: Final = frozenset({"rule", "instruction", "preference", "attribute"})
-#: Of those, how the person wants things done: only a model may read one in their words.
-WISHES: Final = frozenset({"rule", "instruction", "preference"})
-
-
-def _wish(candidate: MemoryCandidate) -> bool:
-    """Whether ``candidate`` says how its speaker wants things done (``WISHES``), or is a turn
-    marked as one (``context.standing.is_rule``'s marks: a rule's kind, a standing
-    instruction)."""
-    return (
-        candidate.category in WISHES
-        or candidate.standing_instruction
-        or candidate.statement_kind in RULE_KINDS
-    )
 
 
 def _as_record(candidate: MemoryCandidate, observation: Observation) -> MemoryCandidate:
@@ -456,6 +442,39 @@ def noted_by_agent(memory: CanonicalMemory) -> bool:
     return memory.owner_principal.startswith("agent:") and not said_by_a_person(memory)
 
 
+#: the memory types the model's readings are kept as
+_GAP_TYPE_NAMES: Final = sorted({t.value for t in GAP_TYPES.values()})
+
+
+def _pool_keys(ctx: MemoryExecutionContext, turn: MemoryCandidate) -> list[str]:
+    """Where the speaker's memories the model is shown are read from: where this message's
+    are anchored, and a profile fact's (the user's)."""
+    anchors = [turn, turn.model_copy(update={"memory_type": MemoryType.USER})]
+    return sorted({scope_for(c, ctx).key() for c in anchors})
+
+
+async def _meanwhile(
+    uow: UnitOfWork, ctx: MemoryExecutionContext, gaps: Gaps, affected: set[str]
+) -> list[CanonicalMemory]:
+    """The model's readings another message of the speaker's wrote where this one's were read
+    from (``Gaps.pool_keys``) since they were read: reading runs side by side, so two of a
+    user's conversations were never shown each other's readings, and "I work at ACME Corp."
+    and "I work at Globex now." both stayed current. Writing is one message at a time
+    (``_one_writer_per_user``), so they are compared here, the second with the first."""
+    if gaps.pooled is None:
+        return []
+    held = await uow.memories.list_scope(
+        ctx.tenant_id, scope_keys=gaps.pool_keys, memory_types=_GAP_TYPE_NAMES, limit=POOL
+    )
+    return [
+        m
+        for m in held
+        if m.memory_id not in gaps.pooled
+        and m.memory_id not in affected
+        and unverified_representation(m.system_metadata)
+    ]
+
+
 def _apart(pool: list[CanonicalMemory]) -> tuple[list[CanonicalMemory], list[CanonicalMemory]]:
     """``pool`` as what the person said (or was read from their words) and an agent's notes
     (``noted_by_agent``): the model is shown the first, the second give way to a reading."""
@@ -509,6 +528,13 @@ class Gaps:
     #: an agent's note each reading says again, by the reading's normalized hash: the note
     #: gives way to the person's own words (``ObservationPipeline._give_way``)
     noted: dict[str, CanonicalMemory] = field(default_factory=dict)
+    #: where the memories the model was shown were read from, and the ids read there
+    #: (``_meanwhile``); ``None``: the model did not read the message
+    pool_keys: list[str] = field(default_factory=list)
+    pooled: frozenset[str] | None = None
+    #: what a change kept in fuller words claims of its target, by the reading's normalized
+    #: hash (``Fill.claim``): what the replacement judges it by (``_settle``)
+    claims: dict[str, str] = field(default_factory=dict)
 
     def kept(self, read: list[MemoryCandidate]) -> list[MemoryCandidate]:
         """The message's candidates: the turn as said and ``read``, the model's reading of it
@@ -719,23 +745,17 @@ class ObservationPipeline:
     async def _unread(
         self, observation: Observation, ctx: MemoryExecutionContext
     ) -> list[MemoryCandidate]:
-        """What is kept of ``observation`` when no model reads it: what the provider reads,
-        but a person's message is no rule, instruction or preference of theirs - whether it
-        gives one is a model's call (``gapfill``), and no word pattern makes it. Patterns
-        filed a pasted "Never share prices with customers", "My manager says: always cc her"
-        and "Keep it up!" said to someone else as the rules of the person who said them. Such
-        a message is kept as said instead (the provider's ``said``), with what else was read
-        from it; a message that reads as none is kept as read."""
-        read = list(await self.provider.extract(observation, ctx))
+        """What is kept of ``observation`` when no model reads it. Memory with no model is
+        recall-only (ADR 0056): a person's message is kept as said (the provider's ``said``)
+        and nothing is read out of it - no rule, preference, attribute or description of the
+        person. Word patterns filed a pasted bio's e-mail as the person's, "My sister lives
+        in Paris" as their own setup, and kept "my flight is on March 12" as a line about
+        them after they corrected it. Anything else (an event, a file, an import, feedback)
+        is read as the provider reads it."""
         said = getattr(self.provider, "said", None)
-        if said is None or not persons_message(observation) or not any(map(_wish, read)):
-            return read
-        described = any(c.self_description for c in read if c.category == VERBATIM_TURN)
-        turns = [
-            t.model_copy(update={"self_description": described})
-            for t in await said(observation, ctx)
-        ]
-        return [*turns, *(c for c in read if c.category != VERBATIM_TURN and not _wish(c))]
+        if said is not None and persons_message(observation):
+            return list(await said(observation, ctx))
+        return list(await self.provider.extract(observation, ctx))
 
     async def _later(self, observation: Observation, unread: int) -> None:
         """Read ``observation`` again in ``LATER[unread]`` seconds: its model did not answer.
@@ -812,7 +832,8 @@ class ObservationPipeline:
             recent = await self._recent(uow, observation, prior)
             if not worth_asking(split_sentences(observation.content), recent, speaker):
                 return Gaps(said=turns)
-            pool = await self._pool(uow, ctx, turn, None if not again else observation)
+            keys = _pool_keys(ctx, turn)
+            pool = await self._pool(uow, ctx, keys, None if not again else observation)
         own, notes = _apart(pool)
         known = await self.gapfill.nearest(observation.content, own)
         read = await self.gapfill.fill(
@@ -844,6 +865,13 @@ class ObservationPipeline:
             turns if read.kept else [],
             [f.quote for f in read.fills],
             noted=await self._noted(fills, notes),
+            pool_keys=keys,
+            pooled=frozenset(m.memory_id for m in pool),
+            claims={
+                normalized_hash(c.content): f.claim
+                for (c, _), f in zip(fills, read.fills, strict=True)
+                if f.claim
+            },
         )
 
     async def _noted(
@@ -862,18 +890,13 @@ class ObservationPipeline:
     async def _pool(
         uow: UnitOfWork,
         ctx: MemoryExecutionContext,
-        turn: MemoryCandidate,
+        keys: list[str],
         apart: Observation | None,
     ) -> list[CanonicalMemory]:
-        """The speaker's memories the model's closest are chosen from: where this message's
-        are anchored, a profile fact's (the user's) too - without what was made from
-        ``apart``, a stored message being read again."""
-        anchors = [turn, turn.model_copy(update={"memory_type": MemoryType.USER})]
+        """The speaker's memories the model's closest are chosen from (``_pool_keys``) -
+        without what was made from ``apart``, a stored message being read again."""
         pool = await uow.memories.list_scope(
-            ctx.tenant_id,
-            scope_keys=sorted({scope_for(c, ctx).key() for c in anchors}),
-            memory_types=sorted({t.value for t in GAP_TYPES.values()}),
-            limit=POOL,
+            ctx.tenant_id, scope_keys=keys, memory_types=_GAP_TYPE_NAMES, limit=POOL
         )
         if apart is None:
             return list(pool)
@@ -932,6 +955,7 @@ class ObservationPipeline:
         if not gaps.fills or self.replacement is None or not self.replacement.enabled:
             return set()
         shown = [m for m in gaps.known if unverified_representation(m.system_metadata)]
+        shown += await _meanwhile(uow, ctx, gaps, affected)
         by_hash = {normalized_hash(c.content): old for c, old in gaps.fills}
         written = [
             m
@@ -948,6 +972,7 @@ class ObservationPipeline:
                     new,
                     [target] if target is not None else shown,
                     claimed=target is not None,
+                    claim=gaps.claims.get(new.normalized_hash, ""),
                     now=datetime.now(UTC),
                 )
                 changed |= {m.memory_id for m in outcome.changed}

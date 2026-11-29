@@ -88,6 +88,14 @@ async def _classified(native, observation: Observation, ctx: MemoryExecutionCont
     return [await native.classify(c, ctx) for c in await native.extract(observation, ctx)]
 
 
+async def _read(native, observation: Observation, ctx: MemoryExecutionContext = USER):
+    """What the rules read of a message and the turn as said (``said``), last: the readers
+    these tests are about. With no model a person's message keeps only the turn (ADR 0056);
+    the rules still read events, imports and feedback."""
+    made = [*await native.extract(observation, ctx), *await native.said(observation, ctx)]
+    return [await native.classify(c, ctx) for c in made]
+
+
 # --- whose words ---------------------------------------------------------------------------
 
 
@@ -172,7 +180,7 @@ async def test_an_event_without_a_user_keeps_its_audience(native) -> None:
 
 
 async def test_a_long_named_subject_is_a_fact_and_the_turn_is_kept(native) -> None:
-    fact, turn = await _classified(native, _obs(CODE))
+    fact, turn = await _read(native, _obs(CODE))
     assert fact.category == "fact" and fact.object == "8492"
     assert fact.subject == "master lock code for the hazardous materials cage in warehouse 3"
     assert turn.category == "verbatim_turn" and turn.content == CODE
@@ -190,7 +198,7 @@ async def test_a_long_named_subject_is_a_fact_and_the_turn_is_kept(native) -> No
     ],
 )
 async def test_a_clause_is_not_read_as_a_long_subject(native, text) -> None:
-    cands = await _classified(native, _obs(text))
+    cands = await _read(native, _obs(text))
     assert all(c.category != "fact" for c in cands), [c.subject for c in cands]
     assert cands[-1].category == "verbatim_turn"
 
@@ -199,21 +207,20 @@ async def test_a_short_lived_reading_does_not_take_the_turn_with_it(native) -> N
     """A rule may read an instruction as a task: the task lapses in seven days, the user's
     sentence does not."""
     text = "The seasonal holiday merchandise must be routed to Overflow Storage Facility B."
-    task, turn = await _classified(native, _obs(text))
+    task, turn = await _read(native, _obs(text))
     assert task.memory_type is MemoryType.TASK and task.lifetime is Lifetime.SHORT_TERM
     assert turn.category == "verbatim_turn" and turn.lifetime is Lifetime.LONG_TERM
     assert turn.content == text and turn.visibility is Visibility.USER
-    # said as a universal obligation it is a standing rule (ADR 0037): a lasting reading that
-    # keeps the words itself, so no twin is needed
-    [rule] = await _classified(native, _obs("All " + text[4:]))
-    assert rule.category == "rule" and rule.lifetime is Lifetime.LONG_TERM
+    # said as a universal obligation the rules read a standing rule (ADR 0037)
+    [rule] = [c for c in await _read(native, _obs("All " + text[4:])) if c.category == "rule"]
+    assert rule.lifetime is Lifetime.LONG_TERM
 
 
 async def test_a_reading_and_its_turn_never_reinforce_each_other(native) -> None:
     now = datetime.now(UTC)
-    first = await _classified(native, _obs(CODE))
+    first = await _read(native, _obs(CODE))
     stored = [build_memory(c, USER, now=now) for c in first]
-    again = await _classified(native, _obs(CODE))
+    again = await _read(native, _obs(CODE))
     outcomes = [await native.consolidate(c, stored, USER) for c in again]
     assert [o.decision for o in outcomes] == [DedupDecision.REINFORCE] * 2
     # each reinforces its own kind: the fact the fact, the turn the turn
@@ -240,7 +247,7 @@ def test_a_long_turn_is_kept_whole_in_sentence_pieces() -> None:
 
 async def test_a_long_noun_phrase_opened_by_a_possessive_is_still_a_fact(native) -> None:
     text = "Our primary supplier for heavy-duty pallets is Uline."
-    fact, _turn = await _classified(native, _obs(text))
+    fact, _turn = await _read(native, _obs(text))
     assert fact.category == "fact" and fact.object == "uline"
 
 
@@ -249,7 +256,7 @@ async def test_a_pasted_corpus_keeps_a_bounded_number_of_pieces(native) -> None:
     over: at most ``VERBATIM_MAX_PIECES`` pieces, the first ones, every one a slice of it."""
     text = "Pallet 4471 was counted against the manifest in aisle seven today. " * 31_000
     assert len(text) > 2_000_000
-    turns = [c for c in await _classified(native, _obs(text)) if c.category == "verbatim_turn"]
+    turns = [c for c in await _read(native, _obs(text)) if c.category == "verbatim_turn"]
     assert 1 < len(turns) == VERBATIM_MAX_PIECES
     assert all(len(t.content) <= 2000 and t.content in text for t in turns)
     assert text.startswith(turns[0].content)
@@ -258,7 +265,7 @@ async def test_a_pasted_corpus_keeps_a_bounded_number_of_pieces(native) -> None:
 async def test_a_code_said_after_two_thousand_characters_is_kept(native) -> None:
     filler = "Pallet counts for aisle four were checked against the manifest. " * 40
     text = f"{filler}The new dock door code is 7731."
-    turns = [c for c in await _classified(native, _obs(text)) if c.category == "verbatim_turn"]
+    turns = [c for c in await _read(native, _obs(text)) if c.category == "verbatim_turn"]
     assert len(turns) == 2 and "7731" in turns[-1].content
 
 
@@ -509,7 +516,7 @@ async def test_a_turn_that_only_asks_forms_no_memory(native, which, ctx) -> None
 async def test_a_turn_that_asks_and_states_keeps_what_it_states(native, text, fact) -> None:
     """Questions are told apart per sentence: the turn is kept whole when any sentence of it
     states something, with what a rule read from that sentence."""
-    cands = await native.extract(_obs(text, HARNESS), HARNESS)
+    cands = await _read(native, _obs(text, HARNESS), HARNESS)
     assert [c.content for c in cands if c.category == "verbatim_turn"] == [text]
     if fact:
         assert any(c.object == fact for c in cands if c.category != "verbatim_turn")

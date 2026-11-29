@@ -4,7 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 
-from memory_service.domain.enums import Visibility
+from memory_service.domain.enums import ObservationKind, Visibility
 from memory_service.domain.ids import new_id
 from memory_service.domain.observation import ProcessingHints
 from memory_service.modules.memory.consolidation import about_a_person
@@ -101,7 +101,10 @@ async def test_cross_thread_insight_is_recalled_and_hidden_after_source_deletion
     second = agent.model_copy(update={"thread_id": "follow-up"})
     reader = agent.model_copy(update={"thread_id": "new-session"})
     shared = ProcessingHints(visibility=Visibility.WORKSPACE)
-    await _observe(container, uow_factory, first, ATLAS[0], hints=shared)
+    # recorded as an event: what the rules read into a fact (ADR 0056)
+    await _observe(
+        container, uow_factory, first, ATLAS[0], kind=ObservationKind.EVENT, hints=shared
+    )
     # the facts, not the turns they were said in (the user's: consolidation's)
     original = [
         m
@@ -113,7 +116,9 @@ async def test_cross_thread_insight_is_recalled_and_hidden_after_source_deletion
         service = ReflectionService(uow_factory, assist=gateway.assist(uses=["reflection"]))
         assert await service.reflect_all() == []
         assert gateway.route.call_count == 0  # one fact cannot justify an observation
-    await _observe(container, uow_factory, second, ATLAS[1], hints=shared)
+    await _observe(
+        container, uow_factory, second, ATLAS[1], kind=ObservationKind.EVENT, hints=shared
+    )
     facts = [
         m
         for m in await _memories(uow_factory, reader, container)

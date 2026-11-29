@@ -491,7 +491,8 @@ class MemoryRepository(Protocol):
         self, tenant_id: str, memory_ids: Sequence[str]
     ) -> list[CanonicalMemory]:
         """The memories whose ``system_metadata["replaced_by"]`` names one of ``memory_ids``,
-        whatever their status: what to reinstate when those go."""
+        whatever their status, and those consolidation closed for one of them (superseded by
+        it, no mark, no reason given): what to reinstate when those go."""
         ...
 
     async def verbatim_turns(

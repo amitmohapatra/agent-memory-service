@@ -52,18 +52,19 @@ def test_messages_and_events_become_memories(client) -> None:
         "memories"
     ]
     by_pred = {m["predicate"]: m for m in mems}
-    # with no model, how the person wants things done is kept as said, not read into a
-    # preference (ADR 0053)
-    assert {"timezone", "decided"} <= set(by_pred) and "prefers" not in by_pred
-    tz = by_pred["timezone"]
-    assert tz["memory_type"] == "USER" and tz["visibility"] == "USER"
+    # with no model memory is recall-only: the person's message is kept as said, and nothing
+    # (a timezone, a preference) is read from it (ADR 0056)
+    assert set(by_pred) == {"said", "decided"}
+    tz = by_pred["said"]
+    assert tz["content"] == "My timezone is Europe/Berlin and I prefer concise answers."
+    assert tz["memory_type"] == "OBSERVATION" and tz["visibility"] == "USER"
     assert tz["temporal_status"] == "CURRENT" and tz["evidence"][0]["source_type"] == "message"
     # an event recorded for the user follows the user, as their own words do (ADR 0043)
     assert (
         by_pred["decided"]["visibility"] == "USER" and by_pred["decided"]["category"] == "decision"
     )
     one = client.get(f"/v1/memories/{tz['memory_id']}", headers=H)
-    assert one.status_code == 200 and one.json()["object"] == "europe/berlin"
+    assert one.status_code == 200 and one.json()["content"] == tz["content"]
     # A memory is listed as soon as it is stored, but it is only retrievable once the
     # memory.index job has run. Without a receipt on the row there is no way over the public
     # API to tell those two moments apart, so a caller polling the list either papers over
@@ -113,15 +114,10 @@ def test_messages_and_events_become_memories(client) -> None:
         headers=H,
         json={"scope": scope, "query": "what is my timezone?", "kinds": ["memory"]},
     )
-    # ...by item_id, not by substring. One sentence becomes three memories here: the
-    # extracted fact ("My timezone is Europe/Berlin"), the preference beside it, and the
-    # verbatim turn that both were read out of, which still contains the words. Asserting
-    # the string was absent asserted that forgetting a fact also unsays the sentence it came
-    # from, which is a different promise and not one this endpoint makes.
+    # with no model the turn as said is the one memory of the sentence: forgotten, the
+    # words are no longer recalled (the transcript keeps the message)
     assert tz["memory_id"] not in {i["id"] for i in r.json()["items"]}
-    assert any("Europe/Berlin" in i["text"] for i in r.json()["items"]), (
-        "the verbatim turn is still there - forgetting the fact does not retract the message"
-    )
+    assert not any("Europe/Berlin" in i["text"] for i in r.json()["items"])
     assert (
         client.delete(
             f"/v1/memories/{by_pred['decided']['memory_id']}", headers={**H, "X-Trellis-User": "u2"}
