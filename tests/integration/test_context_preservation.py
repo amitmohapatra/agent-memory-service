@@ -214,6 +214,26 @@ async def test_bundle_report_reflects_budget(container, uow_factory) -> None:
     assert not ({k.page for k in small.knowledge} & seed_pages) or small.evidence.missing_groups
 
 
+async def test_a_context_that_leaves_out_the_best_passage_for_the_budget_is_not_complete(
+    container, uow_factory
+) -> None:
+    """The best-ranked passage for the question (page 11) needs its definition, footnote and
+    cross-reference (pages 1, 20, 14). At 200 tokens that unit does not fit and a lower
+    passage that needs only the definition does: the context must not report COMPLETE, as
+    if memory covered the question, while the passage that answers it is left out; it is
+    INCOMPLETE with the best passage's groups missing."""
+    await _ingest(container, uow_factory)
+    bundle = await container.services["context_builder"].build(U1, Q, token_budget=200)
+    assert bundle.token_estimate <= 200
+    assert 11 not in {k.page for k in bundle.knowledge}
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    # each group stood for the best passage with a companion: with the passage left out, all
+    # three are missing, whatever companion a lower passage brought with it
+    missing = " ".join(bundle.evidence.missing_groups)
+    assert all(g in missing for g in ("cross_reference:Section 8", "defined_by:", "footnote:3"))
+    assert any("best-ranked passage" in note for note in bundle.evidence.notes)
+
+
 async def test_global_summary_and_the_durable_thread_summary(
     container, uow_factory, monkeypatch
 ) -> None:

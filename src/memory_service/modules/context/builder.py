@@ -1521,7 +1521,7 @@ class ContextBuilder:
                 unit = [(c, item)] + (companions_for(node) if node in seed_groups else [])
                 cost = sum(it.token_estimate for _, it in unit)
                 if cost > remaining:
-                    if len(unit) > 1:
+                    if node in seed_groups:
                         skipped_seeds.append(c.record_id)
                         if not seen_seed:
                             top_seed_skipped.extend(seed_groups.get(node, []))
@@ -1592,8 +1592,10 @@ class ContextBuilder:
             ev.node_id for item in (*knowledge, *summaries) for ev in item.evidence if ev.node_id
         }
         if report.required_groups and report.status is not EvidenceStatus.INSUFFICIENT:
-            # groups required only by seeds that were left out (with their companions) no
-            # longer apply to what is in the bundle
+            # groups required only by lower-ranked seeds that were left out (with their
+            # companions) no longer apply to what is in the bundle; the best-ranked seed's
+            # still do when its unit did not fit: what the bundle carries does not answer what
+            # that passage answers, so they are missing and the bundle is INCOMPLETE
             seeds_in = {
                 str(c.payload.get("node_id"))
                 for c in result.candidates
@@ -1601,7 +1603,8 @@ class ContextBuilder:
             }
             applicable = {
                 g for node, names in seed_groups.items() if node in seeds_in for g in names
-            } or set(report.required_groups)
+            } | set(top_seed_skipped) or set(report.required_groups)
+            lower_skipped = len(skipped_seeds) - bool(top_seed_skipped)
             report = report.model_copy(
                 update={
                     "required_groups": [g for g in report.required_groups if g in applicable],
@@ -1611,10 +1614,18 @@ class ContextBuilder:
                         *report.notes,
                         *(
                             [
-                                f"{len(skipped_seeds)} lower-ranked passage(s) left out: their "
+                                "the best-ranked passage left out: its companion evidence did "
+                                "not fit the token budget"
+                            ]
+                            if top_seed_skipped
+                            else []
+                        ),
+                        *(
+                            [
+                                f"{lower_skipped} lower-ranked passage(s) left out: their "
                                 "companion evidence did not fit the token budget"
                             ]
-                            if skipped_seeds
+                            if lower_skipped
                             else []
                         ),
                     ],
@@ -1627,8 +1638,12 @@ class ContextBuilder:
                     strict=False,
                 )
             )
+            # a group of the best-ranked seed left out is missing whatever else is carried:
+            # it stood for that passage with its companion, and the passage is not there
             dropped = [
-                g for g, ids in targets_by_group.items() if ids and not (set(ids) & included_nodes)
+                g
+                for g, ids in targets_by_group.items()
+                if (ids and not (set(ids) & included_nodes)) or g in top_seed_skipped
             ]
             if dropped:
                 missing = sorted(set(report.missing_groups) | set(dropped))
