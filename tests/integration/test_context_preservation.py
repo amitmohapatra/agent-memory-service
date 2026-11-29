@@ -181,6 +181,13 @@ async def test_abstention_and_no_evidence(container, uow_factory) -> None:
     assert res.candidates == []
 
 
+#: The budget the seed and its companions fit as printed.
+TIGHT = 500
+#: A budget that holds the print around the items and the best-ranked passage, not the unit
+#: that passage needs (90 was under the print around the items alone).
+SMALL = 140
+
+
 async def test_bundle_report_reflects_budget(container, uow_factory) -> None:
     await _ingest(container, uow_factory)
     builder = container.services["context_builder"]
@@ -191,18 +198,43 @@ async def test_bundle_report_reflects_budget(container, uow_factory) -> None:
     assert all(s.expansion_edge == "PARENT" for s in full.summaries)
     # a seed travels with its companions: a tight budget still yields a COMPLETE bundle
     # (seed + definition + footnote + cross-reference packed together) ...
-    tight = await builder.build(U1, Q, token_budget=260)
-    assert tight.token_estimate <= 260 and tight.evidence.status is EvidenceStatus.COMPLETE
+    # (the unit as printed - handles, sections, the headings and the legend around it - needs
+    # about 500: 260 held its text, never its print)
+    tight = await builder.build(U1, Q, token_budget=TIGHT)
+    assert tight.token_estimate <= TIGHT and tight.evidence.status is EvidenceStatus.COMPLETE
     assert {k.page for k in tight.knowledge} >= {1, 11, 14, 20}
     # ... and a budget that cannot hold the unit leaves the seed out and says so:
     # INCOMPLETE with the missing groups, never a seed without its companions
-    small = await builder.build(U1, Q, token_budget=90)
-    assert small.token_estimate <= 90
+    small = await builder.build(U1, Q, token_budget=SMALL)
+    assert small.token_estimate <= SMALL
     assert small.evidence.status is EvidenceStatus.INCOMPLETE
     assert "token budget" in " ".join(small.evidence.notes)
     assert small.evidence.missing_groups
     seed_pages = {11}
     assert not ({k.page for k in small.knowledge} & seed_pages) or small.evidence.missing_groups
+
+
+async def test_a_context_that_leaves_out_the_best_passage_for_the_budget_is_not_complete(
+    container, uow_factory
+) -> None:
+    """The best-ranked passage for the question (page 11) needs its definition, footnote and
+    cross-reference (pages 1, 20, 14). At 200 tokens that unit does not fit and a lower
+    passage that needs only the definition does: the context must not report COMPLETE, as
+    if memory covered the question, while the passage that answers it is left out; it is
+    INCOMPLETE, with the companion the bundle lacks missing."""
+    await _ingest(container, uow_factory)
+    bundle = await container.services["context_builder"].build(U1, Q, token_budget=200)
+    assert bundle.token_estimate <= 200
+    assert 11 not in {k.page for k in bundle.knowledge}
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    # a missing group names a companion that is not in the bundle: the cross-reference only
+    # the best passage needed (page 14); the definition and the footnote (pages 1 and 20) came
+    # with the lower passage and are carried
+    pages = {k.page for k in bundle.knowledge}
+    assert {1, 20} <= pages and 14 not in pages
+    missing = bundle.evidence.missing_groups
+    assert [g.split(":")[0] for g in missing] == ["cross_reference"]
+    assert any("best-ranked passage" in note for note in bundle.evidence.notes)
 
 
 async def test_global_summary_and_the_durable_thread_summary(
