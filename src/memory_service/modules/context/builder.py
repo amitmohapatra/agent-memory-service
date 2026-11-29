@@ -22,6 +22,7 @@ from memory_service.config.constants import LLM, OVERLOAD, ContextSettings, Retr
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.context_bundle import (
     AROUND,
+    MISSING_SECTIONS,
     ContextBundle,
     ContextItem,
     ConversationWindow,
@@ -122,9 +123,59 @@ EarlierChats = Callable[[MemoryExecutionContext, str], Awaitable[list[EarlierCha
 
 
 def _cacheable(bundle: ContextBundle) -> bool:
-    return not any(
+    """A bundle a later request may be answered with: whole (none of it cut at the read's
+    deadline, which would answer the next request with less than it can be given), and
+    holding nothing that changes under it (a derived memory, working memory)."""
+    return not bundle.missing_sections and not any(
         item.attributes.get("derived") or item.item_id.startswith("wm_") for item in bundle.memories
     )
+
+
+#: The parts of a context that may be cut at its deadline (``ContextSettings.ready_seconds``),
+#: as ``ContextBundle.missing_sections`` names them (``MISSING_SECTIONS``, in its order). The
+#: rest - the profile, the conversation and its summary, the learned skills - is always waited
+#: for: each is a read by key, and a context without them is not this user's or this chat's.
+_STANDING, _RANKED, _DOCUMENTS, _EARLIER, _TOOLS = MISSING_SECTIONS
+#: What ``_Cut.within`` answers for a part it cut, when ``None`` is an answer of the part's own.
+_CUT_OFF: Final = object()
+
+
+class _Cut:
+    """The moment a context answers with the parts that are ready: one still running is
+    cancelled - and waited for until it has stopped, so nothing it started outlives the
+    response - and named in :attr:`missing`."""
+
+    def __init__(self, at: float) -> None:
+        #: ``time.perf_counter()`` seconds
+        self.at = at
+        self._missing: set[str] = set()
+
+    @property
+    def missing(self) -> list[str]:
+        return [name for name in MISSING_SECTIONS if name in self._missing]
+
+    def add(self, *names: str) -> None:
+        self._missing.update(names)
+
+    def marked(self, bundle: ContextBundle) -> ContextBundle:
+        """``bundle``, naming the parts it was answered without (its evidence status is what
+        was read says); none, ``bundle`` itself."""
+        if not self._missing:
+            return bundle
+        return bundle.model_copy(update={"missing_sections": self.missing})
+
+    async def within[T, D](self, name: str, work: Awaitable[T], default: D) -> T | D:
+        """``work``'s answer, or ``default`` when it is not done at the cut: then it is
+        cancelled, waited for, and ``name`` is missing."""
+        task = asyncio.ensure_future(work)
+        done, _ = await asyncio.wait({task}, timeout=max(0.0, self.at - time.perf_counter()))
+        if done:
+            return task.result()
+        task.cancel()
+        # an outer cancellation still reaches this request; the part's own is its answer
+        await asyncio.gather(task, return_exceptions=True)
+        self.add(name)
+        return default
 
 
 #: Earlier values (ADR 0038) a bundle carries at most, in its history section: enough for "what
@@ -659,6 +710,7 @@ class ContextBuilder:
         """Retrieve, window (in the form asked for; ``None``: none - within
         ``conversation_budget``) and assemble - the cache-miss half of a build."""
         began = time.perf_counter()
+        cut = _Cut(began + self.cfg.ready_seconds)
         cached, embedding = await self._semantic_lookup(found, query)
         if cached is not None:
             return cached
@@ -691,16 +743,22 @@ class ContextBuilder:
         )
         previous = asyncio.ensure_future(self._previous_question(ctx, query))
         earlier = asyncio.ensure_future(self._earlier_chats(ctx, query))
+        ranked = asyncio.ensure_future(
+            self.engine.retrieve(
+                ctx,
+                query,
+                document_ids=document_ids,
+                visibility=visibility,
+                query_embedding=(query, embedding) if embedding is not None else None,
+                on_encoded=encoded,
+            )
+        )
         try:
             with timings.stage("retrieve"):
-                result = await self.engine.retrieve(
-                    ctx,
-                    query,
-                    document_ids=document_ids,
-                    visibility=visibility,
-                    query_embedding=(query, embedding) if embedding is not None else None,
-                    on_encoded=encoded,
-                )
+                retrieved = await cut.within(_RANKED, ranked, None)
+            result = retrieved or self._nothing_ranked(ctx, query, visibility)
+            # a retrieval cut before it had the query's vectors lets the procedures' read
+            # finish on the query's words
             encoded.settle(result.query_vectors)
             with timings.stage("sections"):
                 pinned = await sections if sections is not None else Pinned()
@@ -714,20 +772,28 @@ class ContextBuilder:
                 )
                 _without_replayed_summary(pinned, conversation, read)
                 asked_before = await previous
-                answered_before = await earlier
+            result = await self._scored(
+                ctx,
+                query,
+                document_ids,
+                visibility,
+                result,
+                retrieved is not None,
+                standing,
+                pinned,
+                asked_before,
+                timings,
+                cut,
+            )
+            await self._add_extras(ctx, query, tools, visibility, result, pinned, timings, cut)
+            # needed only to assemble: waited for last, so a slow read of the earlier
+            # conversations holds up nothing the ranking or the hints still had to do
+            answered_before = await cut.within(_EARLIER, earlier, [])
         except BaseException:
-            for side in (sections, recent, previous, earlier, standing.task):
+            for side in (sections, recent, previous, earlier, ranked, standing.task):
                 if side is not None:
                     side.cancel()
             raise
-        with timings.stage("similarity"):
-            await self._similarity_and_standing(
-                query, visibility, result, pinned, standing.task, ctx.workspace_id, ctx.thread_id
-            )
-        result = await self._followed_up(
-            ctx, query, document_ids, visibility, result, asked_before, timings
-        )
-        await self._add_extras(ctx, query, tools, visibility, result, pinned, timings)
         # the engine's own stage split, plus what happened around it
         result.diagnostics.setdefault("timings_ms", {}).update(timings.ms)
         pinned, pinned_tokens = within_budget(pinned, budget)
@@ -763,6 +829,7 @@ class ContextBuilder:
         bundle = await self._checked(
             query, await self._as_asked(ctx, found, bundle, visibility), result, began
         )
+        bundle = cut.marked(bundle)
         spent = self.assist.tokens_used() - tokens_before
         return bundle.model_copy(
             update={"evidence": bundle.evidence.model_copy(update={"llm_tokens": spent})}
@@ -893,6 +960,66 @@ class ContextBuilder:
         if standing is not None:
             pinned.profile = [*await standing, *pinned.profile]
 
+    def _nothing_ranked(
+        self, ctx: MemoryExecutionContext, query: str, visibility: Any
+    ) -> RetrievalResult:
+        """What a retrieval cut at the deadline leaves: the question's route, no candidate."""
+        return RetrievalResult(
+            routed=self.engine.router.route(query, has_thread=ctx.thread_id is not None),
+            candidates=[],
+            visibility=visibility,
+        )
+
+    async def _scored(
+        self,
+        ctx: MemoryExecutionContext,
+        query: str,
+        document_ids: Sequence[str] | None,
+        visibility: Any,
+        result: RetrievalResult,
+        ranked: bool,
+        standing: _StandingRead,
+        pinned: Pinned,
+        asked_before: str | None,
+        timings: Timings,
+        cut: _Cut,
+    ) -> RetrievalResult:
+        """The ranking scored, the rules read beside it put in the profile, and the search
+        made again for a follow-up - each within ``cut``. ``ranked`` false: the retrieval was
+        cut (``result`` holds nothing); the rules' read may still have started on its
+        vectors. Scoring cut: none of the candidates (unscored, they would rank as no whole
+        context ranks them)."""
+        if not ranked:
+            cut.add(_RANKED, _DOCUMENTS)
+            if standing.task is not None:
+                # cut after it had the vectors: the rules' read may be done by now
+                pinned.profile = [*await cut.within(_STANDING, standing.task, []), *pinned.profile]
+            elif STANDING and result.routed.needs_memories:
+                cut.add(_STANDING)
+            return result
+        with timings.stage("similarity"):
+            scored = await cut.within(
+                _STANDING,
+                self._similarity_and_standing(
+                    query,
+                    visibility,
+                    result,
+                    pinned,
+                    standing.task,
+                    ctx.workspace_id,
+                    ctx.thread_id,
+                ),
+                _CUT_OFF,
+            )
+        if scored is _CUT_OFF:
+            cut.add(_RANKED, _DOCUMENTS)
+            return RetrievalResult(routed=result.routed, candidates=[], visibility=visibility)
+        return await cut.within(
+            _RANKED,
+            self._followed_up(ctx, query, document_ids, visibility, result, asked_before, timings),
+            result,
+        )
+
     async def _add_extras(
         self,
         ctx: MemoryExecutionContext,
@@ -902,10 +1029,12 @@ class ContextBuilder:
         result: RetrievalResult,
         pinned: Pinned,
         timings: Timings,
+        cut: _Cut,
     ) -> None:
         """Working memory ahead of the ranked memories, the tool hints (which read the
-        memories in hand and the profile), and the learned skills' steps a standing rule of
-        the user forbids for this task, with or without hints (``ruled``)."""
+        memories in hand and the profile; cut, as the ranked memories are, at ``cut``), and
+        the learned skills' steps a standing rule of the user forbids for this task, with or
+        without hints (``ruled``)."""
         if self.working is not None and result.routed.needs_memories:
             for i, item in enumerate(await self.working.recall(ctx)):
                 result.candidates.insert(
@@ -921,16 +1050,20 @@ class ContextBuilder:
                 )
         if tools is not None and tools.hinted and self.sections is not None:
             with timings.stage("tools"):
-                pinned.tools = await self.sections.tools(
-                    ctx,
-                    query,
-                    tools,
-                    visibility,
-                    memories=[
-                        candidate_to_item(c) for c in result.candidates if c.kind == "memory"
-                    ],
-                    profile=pinned.profile,
-                    vectors=result.query_vectors,
+                pinned.tools = await cut.within(
+                    _TOOLS,
+                    self.sections.tools(
+                        ctx,
+                        query,
+                        tools,
+                        visibility,
+                        memories=[
+                            candidate_to_item(c) for c in result.candidates if c.kind == "memory"
+                        ],
+                        profile=pinned.profile,
+                        vectors=result.query_vectors,
+                    ),
+                    None,
                 )
         pinned.procedures = ruled(pinned.procedures, query, pinned.profile, pinned.tools)
 

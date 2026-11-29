@@ -201,6 +201,15 @@ _EVIDENCE_STATUS = (
     "conversation answers it, say you do not know rather than guess)"
 )
 
+#: The closed set ``missing_sections`` names from (``context_bundle.MISSING_SECTIONS``).
+MissingSection = Literal["standing_rules", "memories", "knowledge", "earlier_chats", "tools"]
+_MISSING_SECTIONS = (
+    "The parts of the context not ready by the request's deadline, which it was answered "
+    "without - standing_rules (the profile block), memories (with their earlier values, graph "
+    "facts and summaries), knowledge, earlier_chats, tools - in that order; absent when the "
+    "context is whole. evidence_status says what was read; memory_search reaches the rest."
+)
+
 
 class DatedMentionBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -416,6 +425,9 @@ class PromptContextResponse(BaseModel):
         description="Approximate tokens of the rendered text (what it costs in the prompt)."
     )
     evidence_status: EvidenceStatus = Field(..., description=_EVIDENCE_STATUS)
+    missing_sections: list[MissingSection] | None = Field(
+        default=None, description=_MISSING_SECTIONS
+    )
     memory_ids: list[str] | None = Field(
         default=None,
         description="the ids of the memories rendered shows, in bundle order (absent when none): "
@@ -442,6 +454,9 @@ class ContextResponse(BaseModel):
     evidence_status: EvidenceStatus = Field(..., description=_EVIDENCE_STATUS)
     token_estimate: int = Field(
         description="Approximate tokens of the content (what it costs in a prompt)."
+    )
+    missing_sections: list[MissingSection] | None = Field(
+        default=None, description=_MISSING_SECTIONS
     )
     missing_evidence: list[str] | None = Field(
         default=None, description="required companion evidence that is not there"

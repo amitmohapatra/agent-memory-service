@@ -570,6 +570,10 @@ class PromptContext(BaseModel):
     #: what long-term memory holds for the question, not the conversation: INSUFFICIENT -
     #: memory has nothing on it; unless the conversation answers it, say you do not know
     evidence_status: EvidenceStatus = "COMPLETE"
+    #: the parts not ready by the request's deadline, which the context was answered without
+    #: (standing_rules, memories, knowledge, earlier_chats, tools); empty when it is whole.
+    #: ``evidence_status`` says what was read; ``memory_search`` reaches the rest
+    missing_sections: list[str] = Field(default_factory=list)
     #: the ids of the memories ``rendered`` shows, in bundle order: what a verdict on the
     #: answer cites (``evidence_refs``), so it moves their confidence
     memory_ids: list[str] = Field(default_factory=list)
@@ -616,6 +620,8 @@ class ContextBundle(BaseModel):
     bundle_id: str
     evidence_status: EvidenceStatus
     token_estimate: int
+    #: the parts not ready by the request's deadline, which the context was answered without
+    missing_sections: list[str] = Field(default_factory=list)
     #: required companion evidence that is not there
     missing_evidence: list[str] = Field(default_factory=list)
     conversation: Conversation | None = None

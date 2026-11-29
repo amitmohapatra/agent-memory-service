@@ -136,7 +136,6 @@ async def test_a_retry_without_advice_backs_off(client: MemoryClient, slept: lis
 # -------------------------------------------------------------------------- read-only POSTs
 
 READS: list[tuple[str, dict[str, Any], Callable[[MemoryContext], Awaitable[Any]]]] = [
-    ("/v1/context", BUNDLE, lambda ctx: ctx.context("q", format="full")),
     ("/v1/recall", {"items": []}, lambda ctx: ctx.search("q")),
     ("/v1/verify", {"claims": []}, lambda ctx: ctx.verify("an answer", bundle_id="b1")),
     ("/v1/tools/hints", {"tools": []}, lambda ctx: ctx.tool_hints("a task")),
@@ -161,6 +160,27 @@ async def test_a_read_only_post_is_retried_on_unavailable_and_timeouts(
     await call(_ctx(client))
     assert route.call_count == 3
     assert "idempotency-key" not in route.calls.last.request.headers
+
+
+@respx.mock
+async def test_a_context_is_retried_when_unavailable_and_asked_once_when_it_times_out(
+    client: MemoryClient,
+) -> None:
+    """The service answers a context with what is ready at its deadline (PARTIAL), so a
+    context that times out anyway would take as long again: it is asked for once. A service
+    that could not take it (503) is still asked again."""
+    route = respx.post(f"{URL}/v1/context").mock(
+        side_effect=[httpx.Response(503, json=UNAVAILABLE), httpx.Response(200, json=BUNDLE)]
+    )
+    await _ctx(client).context("q", format="full")
+    assert route.call_count == 2
+    deadline = {"code": "TIMEOUT", "detail": "the 5 s read deadline", "retryable": True}
+    for timed_out in (httpx.ReadTimeout("slow"), httpx.Response(504, json=deadline)):
+        route.reset()
+        route.mock(side_effect=[timed_out])
+        with pytest.raises(TimeoutError):
+            await _ctx(client).context("q", format="full")
+        assert route.call_count == 1
 
 
 @respx.mock

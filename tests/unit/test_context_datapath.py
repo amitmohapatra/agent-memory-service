@@ -29,7 +29,7 @@ from memory_service.domain.context_bundle import ContextBundle, ConversationWind
 from memory_service.domain.enums import QueryType
 from memory_service.modules.authz.service import AuthorizationService
 from memory_service.modules.authz.visibility import VisibilitySpecification
-from memory_service.modules.context.builder import ContextBuilder
+from memory_service.modules.context.builder import ContextBuilder, _Cut
 from memory_service.modules.context.views import full_view
 from memory_service.modules.llm.assist import LLMAssist
 from memory_service.modules.retrieval.engine import Candidate, RetrievalResult
@@ -835,7 +835,9 @@ async def test_a_learned_skill_says_which_rule_forbids_its_step_with_the_hints_o
     )
     unhinted = ToolsRequest(available=[f"tool_{i}" for i in range(8)], hints=False)
     task = "Create a stock rule for ST-101 at S40, min 1 max 3."
-    await builder._add_extras(CTX, task, unhinted, VISIBILITY, result, pinned, Timings())
+    await builder._add_extras(
+        CTX, task, unhinted, VISIBILITY, result, pinned, Timings(), _Cut(float("inf"))
+    )
     assert pinned.tools is None
     rendered = "\n".join(pinned_sections(pinned.profile, None, pinned.procedures, None))
     assert f"  - but a standing rule of the user forbids create_stock_rule here: {rule}" in (

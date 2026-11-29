@@ -37,6 +37,25 @@ you get that?") is answered from the conversation whatever the status. Nothing r
 conversation answers it, say that you do not know rather than answer from a context that cannot
 support it.
 
+A context is answered within its deadline (`ContextSettings.ready_seconds`, a second inside the
+read's 5 s; [ADR 0055](../adr/0055-a-context-answered-at-its-deadline-names-what-it-was-answered-without.md)).
+A part that is not ready by then is cancelled, and the context comes back 200 with the rest and
+`missing_sections`, the parts it was answered without, in this order:
+
+| name | the part |
+|---|---|
+| `standing_rules` | the profile block of the user's rules and preferences that apply |
+| `memories` | the memories ranked for the question, with their earlier values, graph facts and summaries |
+| `knowledge` | the document passages ranked with them |
+| `earlier_chats` | what the assistant answered in the user's earlier conversations |
+| `tools` | the tool hints |
+
+`missing_sections` is absent when the context is whole. `evidence_status` keeps its meaning and
+is computed from what was read. The profile, the conversation and its summary, and the learned
+skills are always waited for. Use what came and search memory for the rest (`memory_search`):
+asking again for the same context costs the same time again, and the SDK does not (a timed-out
+context call is not retried). A context answered without some of its parts is never cached.
+
 ## Routes
 
 | Route | Purpose | SDK |

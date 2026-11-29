@@ -48,6 +48,12 @@ READ_ONLY_POSTS: Final = frozenset({"/v1/context", "/v1/recall", "/v1/verify", "
 #: they have a circuit of their own (``Transport.check_breaker``), so their timeouts never stop
 #: the context, writes and reads a run needs; a service that is down opens both.
 CHECK_ROUTES: Final = frozenset({"/v1/verify"})
+#: The calls the service answers by their deadline with what is ready (``/v1/context``: a
+#: context marked PARTIAL, naming its ``missing_sections``): one that times out anyway would
+#: take as long again, so a timeout - the client's or the service's 504 - is final. Any other
+#: retryable failure (a service that could not take the call: 503, a refused connection) is
+#: retried as for any read.
+ANSWERED_BY_DEADLINE: Final = frozenset({"/v1/context"})
 #: The longest a ``Retry-After`` is waited before the next attempt; a longer one is waited
 #: this long, so a caller is never parked for a minute inside one call.
 RETRY_AFTER_CAP_SECONDS: Final = 30.0
@@ -319,7 +325,9 @@ class Transport:
                 # reached the service (a read or write timeout, a dropped connection) only
                 # when the call is idempotent, or the retry could duplicate it.
                 never_sent = isinstance(exc, httpx.ConnectError | httpx.ConnectTimeout)
-                if (never_sent or safe_to_retry) and attempt <= self.max_retries:
+                timed_out = isinstance(exc, httpx.TimeoutException) and not never_sent
+                final = timed_out and path in ANSWERED_BY_DEADLINE
+                if (never_sent or safe_to_retry) and not final and attempt <= self.max_retries:
                     await _sleep(backoff(attempt))
                     continue
                 raise _transport_error(exc) from exc
@@ -333,7 +341,8 @@ class Transport:
             # A 429 is refused before any work is done, so even a write without a key may be
             # sent again; anything else is retried only where a retry duplicates nothing.
             may_resend = safe_to_retry or response.status_code == 429
-            if err.retryable and may_resend and attempt <= self.max_retries:
+            final = isinstance(err, sdk_errors.TimeoutError) and path in ANSWERED_BY_DEADLINE
+            if err.retryable and may_resend and not final and attempt <= self.max_retries:
                 await _sleep(
                     min(err.retry_after, RETRY_AFTER_CAP_SECONDS)
                     if err.retry_after is not None
