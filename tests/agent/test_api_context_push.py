@@ -131,11 +131,12 @@ async def test_every_section_arrives_when_it_should_and_is_about_the_task(app, r
     prompt = await agent.context(TASK, token_budget=6000, tools=TOOLBOX)
     assert prompt.bundle_id == bundle.bundle_id and prompt.tool_names[0] == LOOKUP
     rendered = prompt.rendered
+    # the thread's turns come before the learned skills and the tools
     order = [
         "## Profile",
+        "## Recent conversation",
         "## Learned skills for this task",
         "## Tools",
-        "## Recent conversation",
     ]
     assert [rendered.index(h) for h in order] == sorted(rendered.index(h) for h in order)
     # a Facts section only for what the memories above do not already say
