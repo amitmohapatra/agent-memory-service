@@ -26,6 +26,70 @@ each entry says which one moved. Decisions behind each change are in the
 - **The clean-up reads every pattern reading of a statement**: an attribute too stays only
   where the model reads it in the same words.
 
+### Added (service, SDK 0.6.17): a found message says when it was said and whether it is from here
+
+- **`said_at` and `here` on a message `memory_search` returns** (by time or by its words;
+  SDK `SearchItem.said_at`, `SearchItem.here`): when it was said, to the second, with its
+  zone (RFC 3339), beside `observed_on`; and `true` when it is from the conversation the
+  search is made from, `false` when from another, absent when the search names none. With
+  two conversations open, "what was my previous question?" got both conversations' messages
+  with only their day: one Haiku run of two answered with the other conversation's question,
+  and the agent made a second call (`past_result`) to learn a message's time.
+
+### Fixed (service): a model's reading typed a belief comes as the turn it was read from
+
+- **A reading is told by its evidence, not its type** (`is_derived`): what the model read
+  from one message and typed a belief ("Melanie loves pottery and finds it relaxing") was
+  taken for a memory derived from memories, stamped derived, and never folded into its turn
+  (ADR 0052). On the model's LoCoMo store, 529 of 3,309 items on the first search pages were
+  such readings, 361 of them with their turn kept but not on the page; after the fix, 169,
+  166 of which have no turn kept. A search page and a context now hold the turn once, and the
+  freed places go to the next-ranked items. The free replay of the context's gold coverage
+  is unchanged (every gold turn within the ranked list: 95.2% before and after).
+- **A relative date does not reach back across a break in the sentence**: "Note 16: today"
+  was read as "16: today" and rendered "(16: today = ...)"; the part after the colon or comma
+  is the mention when it names the same day alone.
+
+### Changed (service): `memory_search` returns the best page, and pages on (`offset`)
+
+- **Without `k`, the best 20** (each turn with the turns around it), not everything ranked:
+  `offset` reads the next page of the same search, and `k` (up to 100) widens it; the tool
+  says a full page means there is more. A search returned a hundred items, some 5,700 tokens,
+  a second copy of the pushed context: replaying an on-demand agent's own searches on LoCoMo
+  (conversations 0-1, the model's store), every gold turn came back for 91% of questions and
+  the answers were still 3 points under push, reading twice its tokens; its best 20 held every
+  gold turn for 85%. On the 57 questions where the arms disagreed, on demand went from 37 to
+  41 right reading 18,400 tokens a question instead of 29,100 (push: 44, 16,000).
+
+### Added (service, SDK 0.6.16): a context of the most related few (`recall: "related"`)
+
+- **`recall` takes `"related"`** beside `true` (everything ranked) and `false` (nothing
+  ranked, ADR 0051): the context carries the ten best-ranked memories (each with what was
+  read from the same message), the three best document passages and the earlier
+  conversations' answers, and leaves the rest to a search, kept as evidence an answer is
+  checked against. Ten was chosen by a replay with no model (LoCoMo conversations 0-1, 231
+  questions with gold turns): every gold turn attached for 77% at ten memories against 85%
+  at thirty and 61% at three; with the neighbours below, 82%; within one search, 96%.
+  Everything ranked was about a hundred memories, some 5,000 tokens, where one or two answer.
+- **Each shown turn comes with the turns around it** (`before`, `after`: the turn it replied
+  to and the reply, "speaker: text"), as a search hit has them (`search.turns_around`, one
+  read shared with `memory_search`), but for a turn the context shows itself. The legend says
+  what they are.
+- **"What memory holds"** before the memories: how many memories were found for the request
+  and over which days, who said them (the ids `said_by` takes), the document passages, and
+  how many are shown - "the rest is one memory search away", or "all of it". In the full
+  form, `held`. It states nothing about the conversation itself (its messages, the previous
+  conversation).
+- SDK: `context(recall="related")`; `Recall` names the three choices.
+- Measured (LoCoMo 0-1, Haiku, harness agent, strict judge, real questions; ADR 0054): with
+  the model's store 86.3 and 83.7 (two runs) against 89.3 for everything ranked, at about a
+  quarter of the memory tokens (~1,470 against ~6,240); without a model 87.6 against 89.3.
+  Not above everything ranked: what it loses is answers spread over many turns the model
+  did not search for.
+- **The marker of a model's reading stands apart**: "(model-extracted, unverified) summary
+  created 2023-09-13 Wed ..." where it ran into the line ("unverified; source speaker summary
+  created ...") and named no speaker.
+
 ### Changed (service): a person's preferences hold only what they stated (ADR 0053)
 
 - **With no model, a person's message is no rule, instruction or preference of theirs.**

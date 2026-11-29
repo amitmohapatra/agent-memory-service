@@ -415,6 +415,7 @@ def resolve_dated_mentions(
             )
             if phrase is None:
                 continue  # a length of time
+            phrase = _unbroken(phrase, when.date(), base, languages)
             cleaned = _trimmed(phrase, cues.skip).casefold()
             # a phrase the rules already read (the English ones as a range, a count as the day
             # it names) is not read again, nor a count the rules found counted from elsewhere
@@ -497,6 +498,19 @@ def _read(phrase: str, prefer: str, base: datetime, languages: tuple[str, ...]) 
     }
     read = parse(phrase, languages=list(languages), settings=settings)
     return read.date() if read is not None else None
+
+
+#: Where a sentence breaks inside a found phrase: the search reads across it ("16: today").
+_BREAK: Final = re.compile(r"[,:;]")
+
+
+def _unbroken(phrase: str, day: date, base: datetime, languages: tuple[str, ...]) -> str:
+    """``phrase`` from its last break in the sentence on, when that part names the same day
+    alone: "Note 16: today" was found as "16: today"."""
+    tail = _BREAK.split(phrase)[-1].strip()
+    if tail and tail != phrase and _read(tail, "past", base, languages) == day:
+        return tail
+    return phrase
 
 
 def _trimmed(phrase: str, skip: frozenset[str]) -> str:

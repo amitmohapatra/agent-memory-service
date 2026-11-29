@@ -292,6 +292,25 @@ not the read's latency. The two forms of a context are cached apart. The default
 true`) is the context as described above; an agent that answers from uploaded documents
 should keep it.
 
+## A context of the most related few
+
+`recall: "related"` (`ctx.context(query, recall="related")`) is between the two: for an
+agent that has `memory_search` and should answer from a small context when it holds the
+answer ([ADR 0054](../adr/0054-a-context-of-the-most-related-few.md)). It carries what
+stands, as above, and of what is ranked:
+
+- the ten best-ranked memories, each with the memories read from the same message, and
+  each turn with the turn it replied to and the reply to it (`before`, `after`: "speaker:
+  text"; left out when the context shows that turn itself);
+- the three best document passages, and the earlier conversations' answers;
+- **What memory holds** (`held` in the full form): how many memories were found for the
+  query, over which days, who said them (the ids `said_by` takes), the document passages, and
+  how many are shown - "the rest is one memory search away", or "all of it".
+
+The other memories and passages, earlier values, graph facts and summaries are left to a
+search, as with `recall: false`; the memories left are still what `/v1/verify` checks an
+answer against, and the three forms are cached apart.
+
 ## Verifying an answer
 
 ```python

@@ -33,7 +33,7 @@ import asyncio
 import itertools
 import math
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, cast
@@ -174,6 +174,15 @@ class SearchItem(BaseModel):
         default=None,
         description="the conversation an episode is, or a message is in (its messages: "
         "/v1/threads)",
+    )
+    said_at: str | None = Field(
+        default=None,
+        description="for a message: when it was said, to the second, with its zone (RFC 3339)",
+    )
+    here: bool | None = Field(
+        default=None,
+        description="for a message: true when it is from the conversation the search is made "
+        "from, false when from another; absent when the search names no conversation",
     )
     superseded: bool | None = Field(
         default=None,
@@ -356,12 +365,23 @@ def candidate_item(c: Candidate, *, debug: bool, text_chars: int | None = None) 
     )
 
 
-def _message_item(m: Message, overlap: float, *, debug: bool, text_chars: int | None) -> SearchItem:
+def _message_item(
+    m: Message,
+    overlap: float,
+    *,
+    asking: str | None,
+    debug: bool,
+    text_chars: int | None,
+) -> SearchItem:
+    """``m`` as a search item: when it was said, and whether it is from the conversation
+    ``asking`` (none: not said)."""
     return SearchItem(
         id=m.message_id,
         kind="message",
         text=_clip(f"{m.role.value}: {m.content}", text_chars),
         observed_on=m.occurred_at.date().isoformat(),
+        said_at=m.occurred_at.isoformat(),
+        here=m.thread_id == asking if asking else None,
         thread_id=m.thread_id,
         debug={"overlap": round(overlap, 3), "sequence": m.sequence} if debug else None,
     )
@@ -527,36 +547,20 @@ class Searcher:
         self, ctx: MemoryExecutionContext, items: list[SearchItem]
     ) -> list[SearchItem]:
         """``items`` with each turn of a conversation it holds beside the turn it replies to
-        and the reply to it (``before``, ``after``), as a reader of the conversation has them:
-        a found turn alone ("We went to the Tate Modern together.") does not say who "we" are
-        or what came of it. Only a neighbour the reader may read; two indexed reads."""
-        ids = [i.id for i in items if i.kind == "memory"]
-        if not ids:
-            return items
-        async with self.uow_factory() as uow:
-            said, prior = _turns_of(await uow.memories.get_many(ctx.tenant_id, ids))
-            before, after = await uow.memories.turns_around(
-                ctx.tenant_id,
-                said=sorted({p for p in prior.values() if p}),
-                replying_to=sorted({s for s in said.values() if s}),
-            )
-        if not before and not after:
-            return items
-        visibility = await self.engine.authz.visibility(ctx)
-
-        def shown(n: Neighbour | None) -> str | None:
-            if n is None or not visibility.allows(ctx.tenant_id, n.keys):
-                return None
-            return f"{n.speaker}: {n.text}" if n.speaker else n.text
-
+        and the reply to it (``before``, ``after``, ``turns_around``), as a reader of the
+        conversation has them: a found turn alone ("We went to the Tate Modern together.")
+        does not say who "we" are or what came of it."""
+        around = await turns_around(
+            self.uow_factory,
+            ctx,
+            [i.id for i in items if i.kind == "memory"],
+            lambda: self.engine.authz.visibility(ctx),
+        )
         return [
             i.model_copy(
-                update={
-                    "before": shown(before.get(prior.get(i.id) or "")),
-                    "after": shown(after.get(said.get(i.id) or "")),
-                }
+                update={"before": neighbour_line(sides[0]), "after": neighbour_line(sides[1])}
             )
-            if i.id in said
+            if (sides := around.get(i.id)) is not None
             else i
             for i in items
         ]
@@ -708,7 +712,10 @@ class Searcher:
                 since=since,
                 until=until,
             )
-        items = [_message_item(m, 0.0, debug=debug, text_chars=text_chars) for m in read]
+        items = [
+            _message_item(m, 0.0, asking=ctx.thread_id, debug=debug, text_chars=text_chars)
+            for m in read
+        ]
         replies = {m.message_id: m for m in read if m.role is MessageRole.ASSISTANT}
         return SearchResult(
             items=await self._mark_replaced(ctx, items, replies),
@@ -748,7 +755,10 @@ class Searcher:
             return (-shared, other, -(m.occurred_at.timestamp() if other else m.sequence))
 
         hits.sort(key=order)
-        return [(_message_item(m, n, debug=debug, text_chars=text_chars), m) for n, m in hits]
+        return [
+            (_message_item(m, n, asking=ctx.thread_id, debug=debug, text_chars=text_chars), m)
+            for n, m in hits
+        ]
 
     async def earlier_chats(self, ctx: MemoryExecutionContext, query: str) -> list[EarlierChatLine]:
         """What the assistant answered in the user's earlier conversations of this workspace
@@ -877,6 +887,47 @@ def _said_by(item: SearchItem, ctx: MemoryExecutionContext, said_by: str | None)
     if said_by is None:
         return True
     return item.speaker == (ctx.user_id if said_by == "user" else said_by)
+
+
+async def turns_around(
+    uow_factory: UnitOfWorkFactory,
+    ctx: MemoryExecutionContext,
+    memory_ids: Sequence[str],
+    visibility: Callable[[], Awaitable[Any]],
+) -> dict[str, tuple[Neighbour | None, Neighbour | None]]:
+    """Of ``memory_ids``, each turn kept as said with the turn it replies to and the reply to
+    it (``before``, ``after``), each only when the reader may read it (``visibility``, read
+    only when a neighbour is found); empty when no turn has either. Two indexed reads."""
+    if not memory_ids:
+        return {}
+    async with uow_factory() as uow:
+        said_as, prior = _turns_of(await uow.memories.get_many(ctx.tenant_id, list(memory_ids)))
+        before, after = await uow.memories.turns_around(
+            ctx.tenant_id,
+            said=sorted({p for p in prior.values() if p}),
+            replying_to=sorted({s for s in said_as.values() if s}),
+        )
+    if not before and not after:
+        return {}
+    allowed = await visibility()
+
+    def readable(n: Neighbour | None) -> Neighbour | None:
+        return n if n is not None and allowed.allows(ctx.tenant_id, n.keys) else None
+
+    return {
+        mid: (
+            readable(before.get(prior.get(mid) or "")),
+            readable(after.get(said_as.get(mid) or "")),
+        )
+        for mid in said_as
+    }
+
+
+def neighbour_line(neighbour: Neighbour | None) -> str | None:
+    """A neighbour turn as a reader is shown it: who said it, and what."""
+    if neighbour is None:
+        return None
+    return f"{neighbour.speaker}: {neighbour.text}" if neighbour.speaker else neighbour.text
 
 
 def _turns_of(
