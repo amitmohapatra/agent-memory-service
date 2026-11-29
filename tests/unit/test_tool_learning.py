@@ -43,7 +43,12 @@ from memory_service.modules.tools.procedures import decayed, mine_procedure
 from memory_service.modules.tools.trajectories import build_trajectory
 from trellis.memory.approval import arg_shape
 
-NOW = datetime(2026, 9, 30, tzinfo=UTC)
+#: When the calls of a test were made: now, not a calendar date. ``merge`` admits a procedure
+#: only when it is not idle past sixty days by the real clock (``procedures.decayed``), so
+#: runs dated 2026-09-30 made every admission test fail from 2026-11-29 on. Each age a test
+#: needs is said from here (``NOW - timedelta(...)``), and the decay rule's own boundary is
+#: pinned with an explicit ``now``.
+NOW = datetime.now(UTC)
 
 
 def _call(tool: str, step: int, run: str = "run_1", **kw) -> ToolInvocation:

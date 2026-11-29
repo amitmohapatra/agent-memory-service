@@ -11,14 +11,82 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# The suites run as parallel jobs on each Python, not one after another (about 20 minutes):
+# the integration suite, the longest by far, in INTEGRATION_SHARDS shards (TEST_SHARD=i/n, by a
+# stable hash of each test's file: tests/conftest.py), the others grouped so each job takes a
+# few minutes. quality (<version>) passes only when every one of them passed on that Python.
+# At most 2 x (3 + INTEGRATION_SHARDS) jobs run at once: the free plan runs 20 at a time, for
+# every repository of the account together.
+env:
+  # the tests job's integration entries are shards 1..INTEGRATION_SHARDS (quality counts them)
+  INTEGRATION_SHARDS: "3"
+
 jobs:
-  quality:
+  tests:
+    name: ${{ matrix.suite.name }} (${{ matrix.python-version }})
     runs-on: ubuntu-latest
+    # A hung step must not hold a runner for GitHub's 6-hour default: the plan runs few jobs
+    # at once.
+    timeout-minutes: 30
     # requires-python is ">=3.12": every supported minor version is proven, not just the oldest
     strategy:
       fail-fast: false
       matrix:
         python-version: ["3.12", "3.13"]
+        suite:
+          - name: checks and unit
+            run: |
+              uv run ruff check .
+              uv run ruff format --check .
+              uv run pyright
+              # the integration shards partition the suite: no test in none, none in two
+              uv run python scripts/check_shards.py "$INTEGRATION_SHARDS" -- tests/integration -m "not docker and not models"
+              # the OpenAPI schema committed is the one the code exports
+              uv run python -m memory_service.tools.export_openapi /tmp/openapi.json
+              diff -q docs/openapi.json /tmp/openapi.json
+              # every relative link and anchor in the repository's Markdown resolves, and every
+              # snippet in the docs calls SDK methods and keywords that exist
+              make docs-check
+              # the wheel and sdist hold only the package source: no tests, examples, docs or data
+              make dist-check
+              # the SDK's public API against the base branch's: a changed signature needs a new
+              # SDK version and a CHANGELOG entry naming it (sdk/python/tests/test_public_api.py
+              # holds the snapshot to the code; this holds it to the base, so a hand-edited
+              # snapshot is caught)
+              if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+                git fetch --depth 1 origin "$GITHUB_BASE_REF"
+                uv run python scripts/sdk_api.py --check-base FETCH_HEAD
+              fi
+              uv run pytest tests/unit sdk/python/tests -m "not docker and not models" -q
+              # the numbered examples, offline: an in-process service on this job's PostgreSQL
+              make examples
+          - name: contract, e2e, security, failure
+            run: |
+              # ``live_llm``: the live-endpoint tests, which need a running model endpoint and
+              # its key; models as everywhere (the runner has Docker, so the OpenFGA contract
+              # stays in). Dedicated backends for the cache and search contracts (CI's own, so
+              # they may be written freely); the cache contract uses its own database index.
+              MEMORY_TEST_CACHE_URL=redis://localhost:6379/1 \
+              MEMORY_TEST_QDRANT_URL=http://localhost:6333 MEMORY_TEST_QDRANT_GRPC_PORT=6334 \
+                uv run pytest tests/contract -m "not live_llm and not models" -q
+              uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
+              uv run pytest tests/e2e -m "not docker and not models" -q
+              uv run pytest tests/security -q
+              uv run pytest tests/failure -m "not docker and not models" -q
+          - name: agent and eval
+            run: |
+              uv run pytest tests/agent -m "not docker and not models" -q
+              # tests/eval/test_capability_coverage.py reads the corpus; it is git-ignored
+              make bench-external-prepare
+              uv run pytest tests/eval -m "not models" -q
+          - name: integration 1
+            run: TEST_SHARD=1/$INTEGRATION_SHARDS uv run pytest tests/integration -m "not docker and not models" -q
+          - name: integration 2
+            run: TEST_SHARD=2/$INTEGRATION_SHARDS uv run pytest tests/integration -m "not docker and not models" -q
+          - name: integration 3
+            run: TEST_SHARD=3/$INTEGRATION_SHARDS uv run pytest tests/integration -m "not docker and not models" -q
+    # Every job has the services and the fake GCS server the one job had, so no suite meets a
+    # missing backend it would skip for.
     services:
       postgres:
         image: postgres:16-alpine
@@ -70,51 +138,43 @@ jobs:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       # the light extras whose tests otherwise skip here: gcp (the GCS blob store), eval
-      # (datasets, to fetch the SciFact distractor corpus below),
-      # google and aws (the model auth strategies' conformance tests)
+      # (datasets, to fetch the SciFact distractor corpus), google and aws (the model auth
+      # strategies' conformance tests)
       - run: uv sync --dev --extra gcp --extra eval --extra google --extra aws
       # A step, not a service container: a service cannot be given the arguments that make
       # the server speak plain HTTP from memory.
       - run: >-
           docker run -d --name fake-gcs -p 4443:4443 fsouza/fake-gcs-server:1.56.1
           -scheme http -port 4443 -backend memory -external-url http://localhost:4443
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pyright
-      - run: uv run pytest tests/unit sdk/python/tests -m "not docker and not models" -q
-      # the SDK's public API against the base branch's: a changed signature needs a new SDK
-      # version and a CHANGELOG entry naming it (sdk/python/tests/test_public_api.py holds the
-      # snapshot to the code; this holds it to the base, so a hand-edited snapshot is caught)
-      - if: github.event_name == 'pull_request'
-        run: |
-          git fetch --depth 1 origin "${{ github.base_ref }}"
-          uv run python scripts/sdk_api.py --check-base FETCH_HEAD
-      # ``live_llm``: the live-endpoint tests, which need a running model endpoint and its key;
-      # models as on every other step (the runner has Docker, so the OpenFGA contract stays in)
-      - run: uv run pytest tests/contract -m "not live_llm and not models" -q
+      - name: ${{ matrix.suite.name }}
+        run: ${{ matrix.suite.run }}
+
+  quality:
+    # The check to merge on: every suite passed on this Python. `needs` waits for the jobs of
+    # both Pythons and reports them as one, so this Python's verdict is read from the run's own
+    # jobs: the 3 grouped jobs and the INTEGRATION_SHARDS integration jobs, each a success.
+    name: quality (${{ matrix.python-version }})
+    needs: tests
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.12", "3.13"]
+    steps:
+      - name: Every suite passed on Python ${{ matrix.python-version }}
         env:
-          # dedicated backends for the cache and search contracts (CI's own, so they may be
-          # written freely); the cache contract uses its own database index
-          MEMORY_TEST_CACHE_URL: redis://localhost:6379/1
-          MEMORY_TEST_QDRANT_URL: http://localhost:6333
-          MEMORY_TEST_QDRANT_GRPC_PORT: "6334"
-      - run: uv run alembic upgrade head && uv run alembic downgrade base && uv run alembic upgrade head
-      - run: uv run pytest tests/integration -m "not docker and not models" -q
-      - run: uv run pytest tests/security -q
-      - run: uv run pytest tests/e2e -m "not docker and not models" -q
-      - run: uv run pytest tests/agent -m "not docker and not models" -q
-      # tests/eval/test_capability_coverage.py reads the corpus; it is git-ignored
-      - run: make bench-external-prepare
-      - run: uv run pytest tests/eval -m "not models" -q
-      - run: uv run pytest tests/failure -m "not docker and not models" -q
-      - name: OpenAPI schema diff
+          GH_TOKEN: ${{ github.token }}
+          PYTHON: ${{ matrix.python-version }}
         run: |
-          uv run python -m memory_service.tools.export_openapi /tmp/openapi.json
-          diff -q docs/openapi.json /tmp/openapi.json
-      # Every relative link and anchor in the repository's Markdown resolves, and every
-      # snippet in the docs calls SDK methods and keywords that exist (scripts/check_docs.py).
-      - run: make docs-check
-      # the wheel and sdist hold only the package source: no tests, examples, docs or data
-      - run: make dist-check
-      # The numbered examples, offline: an in-process service on this job's PostgreSQL.
-      - run: make examples
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" \
+            | jq -r --arg python "$PYTHON" '.jobs[]
+              | select(.name | startswith("quality ") | not)
+              | select((.name | capture("\\((?<v>[0-9.]+)\\)$").v) == $python)
+              | "\(.conclusion) \(.name)"' \
+            | sort -k2 | tee jobs.txt
+          [ "$(wc -l < jobs.txt)" -eq $((3 + INTEGRATION_SHARDS)) ] || { echo "expected $((3 + INTEGRATION_SHARDS)) jobs"; exit 1; }
+          ! grep -v '^success ' jobs.txt
