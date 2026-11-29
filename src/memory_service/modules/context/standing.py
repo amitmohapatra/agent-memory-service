@@ -85,7 +85,9 @@ RULE_CATEGORIES: Final = ("rule", "instruction")
 #: time, which the labeller leaves to a model a no-model deployment does not have ("Formatiere
 #: Berichte immer als Tabelle": ``standing_instruction``)
 RULE_KINDS: Final = ("RULE", "CONDITIONAL_RULE")
-PREFERENCE_CATEGORIES: Final = ("preference", "attribute")
+#: (who the person is - an ``attribute`` - is the ``user`` block's, which the profile job
+#: writes: listed here too, the same line reached the prompt twice)
+PREFERENCE_CATEGORIES: Final = ("preference",)
 #: how many of each a search returns, and how many are shown
 SEARCH_K: Final = 24
 RULES_MAX: Final = 6

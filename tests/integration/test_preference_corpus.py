@@ -20,6 +20,7 @@ from memory_service.modules.memory.gapfill import GapFill
 from tests.integration.test_memory import _memories
 from tests.integration.test_model_reads_first import Model, op
 from tests.integration.test_statements_follow_the_user import _chat, _say
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -123,3 +124,19 @@ async def test_another_persons_words_the_model_reads_are_a_fact_not_a_preference
     assert "weekly" not in _listed(
         await _context(container, _chat(chat.user_id), "How often do I want reports?")
     )
+
+
+async def test_who_the_person_is_is_said_once_in_a_context(container, uow_factory) -> None:
+    """A model's reading of who the person is goes to the ``user`` block; it was listed again
+    among the preferences, so the same line reached the prompt twice (Haiku, 2026-11-29)."""
+    said = "I work at ACME Corp."
+    chat = _chat("once")
+    reads(container, profiles=[said])
+    await _say(container, uow_factory, chat, said)
+    await container.services["profile"].refresh_user("acme", chat.user_id)
+    rendered = json.loads(
+        await container.services["context_builder"].build_api(
+            _chat(chat.user_id), "Where do I work?"
+        )
+    )["rendered"]
+    assert rendered.count(said.rstrip(".")) == 1, rendered
