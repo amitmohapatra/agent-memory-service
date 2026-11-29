@@ -181,6 +181,13 @@ async def test_abstention_and_no_evidence(container, uow_factory) -> None:
     assert res.candidates == []
 
 
+#: The budget the seed and its companions fit as printed.
+TIGHT = 500
+#: A budget that holds the print around the items and the best-ranked passage, not the unit
+#: that passage needs (90 was under the print around the items alone).
+SMALL = 140
+
+
 async def test_bundle_report_reflects_budget(container, uow_factory) -> None:
     await _ingest(container, uow_factory)
     builder = container.services["context_builder"]
@@ -191,13 +198,15 @@ async def test_bundle_report_reflects_budget(container, uow_factory) -> None:
     assert all(s.expansion_edge == "PARENT" for s in full.summaries)
     # a seed travels with its companions: a tight budget still yields a COMPLETE bundle
     # (seed + definition + footnote + cross-reference packed together) ...
-    tight = await builder.build(U1, Q, token_budget=260)
-    assert tight.token_estimate <= 260 and tight.evidence.status is EvidenceStatus.COMPLETE
+    # (the unit as printed - handles, sections, the headings and the legend around it - needs
+    # about 500: 260 held its text, never its print)
+    tight = await builder.build(U1, Q, token_budget=TIGHT)
+    assert tight.token_estimate <= TIGHT and tight.evidence.status is EvidenceStatus.COMPLETE
     assert {k.page for k in tight.knowledge} >= {1, 11, 14, 20}
     # ... and a budget that cannot hold the unit leaves the seed out and says so:
     # INCOMPLETE with the missing groups, never a seed without its companions
-    small = await builder.build(U1, Q, token_budget=90)
-    assert small.token_estimate <= 90
+    small = await builder.build(U1, Q, token_budget=SMALL)
+    assert small.token_estimate <= SMALL
     assert small.evidence.status is EvidenceStatus.INCOMPLETE
     assert "token budget" in " ".join(small.evidence.notes)
     assert small.evidence.missing_groups

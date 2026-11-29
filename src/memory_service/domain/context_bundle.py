@@ -767,6 +767,29 @@ def _around(m: ContextItem) -> list[str]:
     return [f"  {side}: {text}" for side in AROUND if (text := m.attributes.get(side))]
 
 
+def frame() -> str:
+    """What a context prints around its items whatever they are: the legend's handle and line
+    lines and the heading of each ranked section and of the evidence status - what a build
+    reserves of its budget before it packs items, each priced as printed. A marker the legend
+    explains is said only for what is shown, and fitted after packing (``demand.printed``)."""
+    plain = ContextItem(item_id="m", representation=Representation.MEMORY, text="", citation="m")
+    headings = (
+        "Most relevant",
+        "Memories",
+        "Earlier values (since replaced)",
+        "Summaries",
+        "Knowledge",
+        EVIDENCE_HEADING,
+    )
+    return "\n\n".join(
+        [
+            *legend_section([plain], [plain], [plain], [plain]),
+            *(f"## {h}\n" for h in headings),
+            str(EvidenceStatus.INSUFFICIENT),
+        ]
+    )
+
+
 def _markers(lined: Sequence[ContextItem]) -> list[tuple[str, bool]]:
     """Each marker a memory line can carry, and whether one of ``lined`` carries it."""
     return [

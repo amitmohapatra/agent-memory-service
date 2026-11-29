@@ -29,7 +29,7 @@ from memory_service.domain.context_bundle import ContextBundle, ConversationWind
 from memory_service.domain.enums import QueryType
 from memory_service.modules.authz.service import AuthorizationService
 from memory_service.modules.authz.visibility import VisibilitySpecification
-from memory_service.modules.context.builder import ContextBuilder
+from memory_service.modules.context.builder import FRAME_TOKENS, ContextBuilder
 from memory_service.modules.context.views import full_view
 from memory_service.modules.llm.assist import LLMAssist
 from memory_service.modules.retrieval.engine import Candidate, RetrievalResult
@@ -252,10 +252,11 @@ async def test_memory_companions_survive_a_full_primary_cap_but_obey_tokens(edge
     result.candidates.append(companion)
     bundle = builder._assemble(QUERY, result, ConversationWindow(), 500, "revision")
     assert [m.item_id for m in bundle.memories] == ["mem_0", "mem_1", "mem_bridge"]
-    budget = sum(m.token_estimate for m in bundle.memories[:2])
+    # the print around the items is reserved first (``FRAME_TOKENS``), then the two as printed
+    budget = sum(m.token_estimate for m in bundle.memories[:2]) + FRAME_TOKENS
     tight = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
     assert [m.item_id for m in tight.memories] == ["mem_0", "mem_1"]
-    assert sum(m.token_estimate for m in tight.memories) <= budget
+    assert sum(m.token_estimate for m in tight.memories) <= budget - FRAME_TOKENS
 
 
 # ---------------------------------------------------------------------------
