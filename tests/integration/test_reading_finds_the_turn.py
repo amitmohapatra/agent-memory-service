@@ -61,3 +61,24 @@ async def test_the_context_shows_the_turn_and_not_the_reading(container, uow_fac
     bundle = await container.services["context_builder"].build(U1, "What breed is my dog?")
     rendered = bundle.render()
     assert SECOND in rendered and FACT not in rendered, rendered
+
+
+async def test_a_reading_the_model_typed_a_belief_comes_as_its_turn(container, uow_factory) -> None:
+    """What the model read from one message is a reading whatever type it gave it: "Melanie
+    loves pottery and finds it relaxing" typed a belief was taken for a memory derived from
+    memories (``is_derived`` by its type), stamped derived, and never swapped for the turn it
+    was read from - a third of a search page on the model's store were such readings beside,
+    or instead of, their turns. Its evidence says what it is: one message."""
+    from memory_service.domain.enums import MemoryType
+    from memory_service.modules.retrieval.engine import is_derived
+
+    fact, turn = await _stored(container, uow_factory)
+    belief = memory_candidate(
+        fact.model_copy(update={"memory_type": MemoryType.BELIEF}), retriever="dense", score=0.4
+    )
+    assert not is_derived(belief)
+    engine = container.services["retrieval"]
+    visibility = await engine.authz.visibility(U1, uow_factory=uow_factory)
+    checked = await engine._validate_derived(U1, [belief], visibility)
+    [said] = await engine._said_for_readings(U1, checked, visibility, {})
+    assert said.record_id == turn.memory_id and fact.memory_id in said.payload["duplicates"]

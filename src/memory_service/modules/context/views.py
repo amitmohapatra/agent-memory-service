@@ -25,6 +25,7 @@ from __future__ import annotations
 from typing import Any
 
 from memory_service.domain.context_bundle import (
+    AROUND,
     ContextBundle,
     ContextItem,
     ConversationWindow,
@@ -79,6 +80,8 @@ def full_view(bundle: ContextBundle) -> dict[str, Any]:
     _put(body, "summaries", [_summary(s) for s in bundle.summaries])
     _put(body, "history", [_memory(m) for m in bundle.history])
     _put(body, "earlier_chats", [_earlier(c) for c in bundle.earlier_chats])
+    if bundle.held is not None:
+        body["held"] = bundle.held.model_dump(exclude_defaults=True)
     return body
 
 
@@ -176,6 +179,9 @@ def _memory(item: ContextItem) -> dict[str, Any]:
     if attributes.get("earlier_value"):
         body["superseded"] = True  # an earlier value: a later statement replaced it
     _put(body, "dates", [dict(d) for d in attributes.get("dated_mentions") or []])
+    for side in AROUND:  # the turns around it, when the context carries them
+        if attributes.get(side):
+            body[side] = attributes[side]
     sources = [e.source_id for e in item.evidence]
     _put(body, "sources", sources)
     return body

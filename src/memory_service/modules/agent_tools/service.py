@@ -44,6 +44,12 @@ MAX_K: Final[int] = RetrievalSettings.model_fields["memory_recall_k"].default
 RESULT_CHARS: Final[int] = ContextSettings.model_fields["token_budget"].default * CHARS_PER_TOKEN
 #: Characters of one returned text.
 TEXT_CHARS: Final = 1000
+#: Items a search by meaning returns without ``k``: the best page, each turn with the turns
+#: around it; ``offset`` reads the next one. Measured by replaying an on-demand agent's own
+#: searches (LoCoMo conversations 0-1, the model's store): every gold turn within the best 10
+#: of them for 79% of questions, 20 for 85%, 30 for 88%, all of a hundred for 91% - where a
+#: hundred cost some 5,700 tokens a search and the answers were no better for it.
+SEARCH_K: Final = 20
 #: The tool the caller answers with its own toolbox (``toolbox`` on the call).
 TOOL_SEARCH: Final = "tool_search"
 
@@ -124,9 +130,16 @@ class MemorySearchArgs(_Args):
         default=None,
         ge=1,
         le=MAX_K,
-        description="how many items: leave it out for everything memory ranks for the request, "
-        "as deep as a context would carry it (best first); set it only to narrow (at most "
-        f"{MAX_K}; with order newest or oldest, {DEFAULT_BY_TIME} unless set)",
+        description=f"how many items: the best {SEARCH_K} when left out (with order newest or "
+        f"oldest, {DEFAULT_BY_TIME}); more, up to {MAX_K}, when one page cannot hold the "
+        "answer - every item of a kind, everything in a period",
+    )
+    offset: int = Field(
+        default=0,
+        ge=0,
+        le=MAX_K,
+        description="skip the first offset items: the next page of the same search "
+        f"(offset {SEARCH_K} after a first search without k)",
     )
 
 
@@ -242,13 +255,16 @@ TOOLS: Final = (
         "they may read. Use it when the answer depends on something said, decided or uploaded "
         "before that your context does not show; not for what can change now (a stock "
         "figure, a price, a status, availability): ask your own tools for that. Returns items "
-        "(id, kind, text, observed_on; superseded when a later statement replaced it): cite "
+        "(id, kind, text, observed_on; a message also said_at, to the second, and here: whether "
+        "it is from this conversation; superseded when a later statement replaced it): cite "
         "an item by its id. Pick kinds by what you need (see kinds): what was learned, what "
         "was said word for word, an earlier conversation, a relation, what memory concluded "
         "about a person, a document. For the last or first thing said use order newest or "
         "oldest; for what was true at a past moment, as_of; for a period, time_from and "
-        "time_to. A request about several things is answered from pieces said at different "
-        "times: search for each piece, and again in other words, until nothing new comes "
+        "time_to. It returns the best page (see k), each turn with the turns around it; a "
+        "full page means there is more: when the answer may be spread over many items - "
+        "every item of a kind, how many times, everything in a period - read the next page "
+        "(offset) or search again for each piece in other words, until nothing new comes "
         "back.",
         MemorySearchArgs,
     ),
@@ -342,7 +358,7 @@ class AgentTools:
             ctx,
             args.query,
             kinds=args.kinds or default_kinds(args.query),
-            limit=args.k,
+            limit=_page(args) + args.offset,
             observed=observed,
             at=PointInTime(as_of=args.as_of, known_at=args.known_at),
             text_chars=TEXT_CHARS,
@@ -351,7 +367,11 @@ class AgentTools:
             here=args.here,
         )
         return within_chars(
-            [item.model_dump(mode="json", exclude_none=True) for item in found.items], RESULT_CHARS
+            [
+                item.model_dump(mode="json", exclude_none=True)
+                for item in found.items[args.offset :]
+            ],
+            RESULT_CHARS,
         )
 
     async def _memory_remember(self, ctx: MemoryExecutionContext, args: MemoryRememberArgs) -> Any:
@@ -424,6 +444,12 @@ class AgentTools:
             visibility=visibility,
         )
         return hints_view(hints)
+
+
+def _page(args: MemorySearchArgs) -> int:
+    """How many items a search returns: ``k``, else ``SEARCH_K`` by meaning, else the default
+    of a search by time."""
+    return args.k or (SEARCH_K if args.order == "relevance" else DEFAULT_BY_TIME)
 
 
 def within_chars(items: list[dict[str, Any]], budget: int) -> list[dict[str, Any]]:

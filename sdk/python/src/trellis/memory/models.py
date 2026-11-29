@@ -148,6 +148,9 @@ MessageKind = Literal["VISIBLE", "INTERNAL"]
 #: How the context gives the thread's recent messages: in ``rendered``, or verbatim as
 #: ``conversation.messages`` for the caller to replay
 WindowFormat = Literal["rendered", "messages"]
+#: What a context carries of what memory ranks for the query: all of it (true), none (false:
+#: the agent searches itself) or the most related few ("related").
+Recall = Literal[True, False, "related"]
 JobStatus = Literal["PENDING", "RUNNING", "SUCCEEDED", "FAILED", "RETRYING", "CANCELLED"]
 DocumentStatus = Literal["STAGED", "READY", "FAILED"]
 ArchiveStatus = Literal["STAGED", "ARCHIVING", "ARCHIVED", "PURGED"]
@@ -367,6 +370,11 @@ class SearchItem(BaseModel):
     page: int | None = None
     #: the conversation an ``episode`` item is, or a ``message`` item is in
     thread_id: str | None = None
+    #: a ``message``: when it was said, to the second, with its zone (RFC 3339)
+    said_at: str | None = None
+    #: a ``message``: true when from the conversation the search was made from, false when
+    #: from another; None when the search named no conversation
+    here: bool | None = None
     #: true when a later memory replaced this one (only ``as_of``/``known_at`` return those)
     superseded: bool | None = None
     #: who said it: the person's id, or ``assistant`` for an agent's reply
