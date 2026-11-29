@@ -240,6 +240,9 @@ class Fill:
     target: CanonicalMemory | None
     #: the last day a rule, preference or plan given for a period holds; None: no end
     until: date | None = None
+    #: an ``update`` or ``contradict`` kept in an add's fuller words (``_told_again``): the
+    #: op's own statement, what it claims of ``target`` and what the change is judged by
+    claim: str = ""
 
 
 @dataclass(frozen=True)
@@ -577,6 +580,7 @@ def checked(
     if not _figures_said(fact, f"{quote} {speaker}", day, said_at):
         return None
     op, target = _op(item, known)
+    kind = _slot_kind(target, kind)
     subject = _text(item.get("subject"))
     ends = _until(str(item.get("until") or ""), said_at)
     if ends is _PAST:
@@ -630,6 +634,23 @@ def _figures_said(fact: str, said: str, day: date | None, said_at: datetime) -> 
     )
 
 
+def _slot_kind(target: CanonicalMemory | None, kind: str) -> str:
+    """The type a change of ``target`` is filed under: the target's own (its memory type and
+    how it is filed), so a newer value keeps the slot's kind; ``kind``, the model's, for an
+    add or a target no type files the same way. Haiku typed "works at Globex" a fact when it
+    updated "works at ACME Corp.", a profile line: the old line was closed and the profile
+    said nothing of where the person works."""
+    if target is None:
+        return kind
+    filed = target.system_metadata.get("category")
+    same = [
+        k
+        for k, mt in TYPES.items()
+        if mt is target.memory_type and CATEGORIES.get(k, SOURCE_FACT) == filed
+    ]
+    return kind if not same or kind in same else same[0]
+
+
 def _op(
     item: dict[str, Any], known: Sequence[CanonicalMemory]
 ) -> tuple[Op, CanonicalMemory | None]:
@@ -675,15 +696,16 @@ def _reads(score: Any) -> bool:
 def _told_again(
     changes: Sequence[Fill], adds: Sequence[Fill], says: set[tuple[int, int]], dropped: set[int]
 ) -> dict[int, Fill]:
-    """Each change an add of its words says, with the add's fuller words; the adds it
-    replaces, and those the change says, go into ``dropped``."""
+    """Each change an add of its words says, kept in the add's fuller words with its own
+    statement as its ``claim``; the adds it replaces, and those the change says, go into
+    ``dropped``."""
     fuller: dict[int, Fill] = {}
     for c in changes:
         for a in adds:
             if id(a) in dropped:
                 continue
             if (id(a), id(c)) in says:
-                fuller[id(c)] = replace(c, fact=a.fact, day=a.day or c.day)
+                fuller[id(c)] = replace(c, fact=a.fact, day=a.day or c.day, claim=c.fact)
                 dropped.add(id(a))
             elif (id(c), id(a)) in says:
                 dropped.add(id(a))

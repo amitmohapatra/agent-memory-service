@@ -32,7 +32,7 @@ from typing import Any, Final
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.enums import Lifetime, MemoryType, TemporalStatus
 from memory_service.domain.errors import Conflict, NotFound, ValidationFailed
-from memory_service.domain.memory import CanonicalMemory
+from memory_service.domain.memory import CanonicalMemory, replaced_by
 from memory_service.domain.profile import (
     PROFILE_BLOCK_MAX_CHARS,
     PROFILE_MEMORY_TYPES,
@@ -174,8 +174,18 @@ def identity(memory: CanonicalMemory) -> bool:
 
 
 def _who_they_are(memories: Sequence[CanonicalMemory]) -> list[CanonicalMemory]:
-    """Of ``memories``, the lasting ones that say who the person is (``identity``)."""
-    return [m for m in memories if m.lifetime is not Lifetime.SHORT_TERM and identity(m)]
+    """Of ``memories``, the lasting ones that say who the person is (``identity``) and still
+    hold: one a later statement replaced (``replaced_by``, whatever its grade: an earlier
+    value stays current, ranked after the newer one) is no line of the block, as it is no
+    current item of a context's other sections. Kept, "works at ACME Corp." was listed
+    beside "works at Globex." once the person had moved."""
+    return [
+        m
+        for m in memories
+        if m.lifetime is not Lifetime.SHORT_TERM
+        and identity(m)
+        and replaced_by(m.system_metadata) is None
+    ]
 
 
 class ProfileService:

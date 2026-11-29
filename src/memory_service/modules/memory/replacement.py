@@ -1042,6 +1042,7 @@ class CrossConversationReplacement:
         olds: Sequence[CanonicalMemory],
         *,
         claimed: bool,
+        claim: str = "",
         now: datetime,
     ) -> Outcome:
         """A model's reading (``gapfill``) against model readings it was shown, decided as any
@@ -1054,10 +1055,17 @@ class CrossConversationReplacement:
         When each was said decides which replaces which, never the order of reading (as for
         a statement, ``_related``): a reading replaces only what was said before it, and one
         said after ``new`` is judged as replacing it. "I work at ACME Corp." said six weeks
-        ago and read after "I work at Globex now." (said five days ago) closed Globex."""
+        ago and read after "I work at Globex now." (said five days ago) closed Globex.
+
+        ``claim``: what the model said of the old memory, when ``new`` is kept in fuller
+        words (``Fill.claim``) - the change is judged by the claim, and what is kept stays as
+        it is. Judged by "moved to Globex in October 2026", which names no employer, the head
+        doubted (0.53) where it reads "works at Globex" against "works at ACME Corp." at 0.98,
+        and the old value stayed current."""
         olds = [o for o in olds if o.memory_id != new.memory_id]
         if not self.enabled or not olds:
             return Outcome()
+        judged = new.model_copy(update={"content": claim}) if claim else new
 
         def pair(unit: CanonicalMemory, old: CanonicalMemory) -> _Pair:
             relation = (
@@ -1074,7 +1082,8 @@ class CrossConversationReplacement:
 
         later = new.temporal.observed_at
         pairs = [
-            pair(old, new) if old.temporal.observed_at > later else pair(new, old) for old in olds
+            pair(old, judged) if old.temporal.observed_at > later else pair(judged, old)
+            for old in olds
         ]
         if self.embedding is not None:
             await self._cosines(pairs)

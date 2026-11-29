@@ -23,6 +23,11 @@ each entry says which one moved. Decisions behind each change are in the
   words answered as current).
 - **Forgetting a statement reopens what consolidation closed for it**, as it did what the
   replacement path closed: a pasted e-mail had taken the person's own e-mail's slot.
+- **A new value of who the person is takes the old one's place.** The `user` block leaves
+  out a memory a later statement replaced (an earlier value is no line of it); a model's
+  update keeps the type of what it updates ("works at Globex", typed a fact, left the block
+  with no employer); and a change kept in the model's fuller words is judged by its own claim
+  (the old employer stayed current at the head's 0.53 for "moved to Globex in October 2026").
 - **The clean-up reads every pattern reading of a statement**: an attribute too stays only
   where the model reads it in the same words.
 

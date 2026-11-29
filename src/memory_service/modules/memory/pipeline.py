@@ -532,6 +532,9 @@ class Gaps:
     #: (``_meanwhile``); ``None``: the model did not read the message
     pool_keys: list[str] = field(default_factory=list)
     pooled: frozenset[str] | None = None
+    #: what a change kept in fuller words claims of its target, by the reading's normalized
+    #: hash (``Fill.claim``): what the replacement judges it by (``_settle``)
+    claims: dict[str, str] = field(default_factory=dict)
 
     def kept(self, read: list[MemoryCandidate]) -> list[MemoryCandidate]:
         """The message's candidates: the turn as said and ``read``, the model's reading of it
@@ -864,6 +867,11 @@ class ObservationPipeline:
             noted=await self._noted(fills, notes),
             pool_keys=keys,
             pooled=frozenset(m.memory_id for m in pool),
+            claims={
+                normalized_hash(c.content): f.claim
+                for (c, _), f in zip(fills, read.fills, strict=True)
+                if f.claim
+            },
         )
 
     async def _noted(
@@ -964,6 +972,7 @@ class ObservationPipeline:
                     new,
                     [target] if target is not None else shown,
                     claimed=target is not None,
+                    claim=gaps.claims.get(new.normalized_hash, ""),
                     now=datetime.now(UTC),
                 )
                 changed |= {m.memory_id for m in outcome.changed}

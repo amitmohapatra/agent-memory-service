@@ -48,6 +48,15 @@ A pattern reads words, not whose they are, nor which value still holds.
   earlier value (the old words answered as current in the context's memories). Forgetting a
   statement reopens what consolidation closed for it, as it did what the replacement path
   closed (a pasted e-mail took the person's own one's slot, and forgetting it left none).
+- **A new value of who the person is takes the old one's place** (Haiku: "I work at ACME
+  Corp." ... "Actually, I moved to Globex last month.", the `user` block listed both employers
+  or neither; `tests/integration/test_a_new_value_takes_its_slot.py`): the profile's `user`
+  block leaves out a memory a later statement replaced (`replaced_by`, whatever its grade),
+  as a context's other sections do; a model's update or contradiction of a memory is filed
+  under the target's own type, so a slot keeps its kind; and a change the model also read in
+  fuller words is kept in those words and judged by its own claim about the target (judged
+  by "moved to Globex in October 2026", which names no employer, the head doubted at 0.53
+  where it reads "works at Globex" against "works at ACME Corp." at 0.98).
 - **The clean-up reads every pattern reading of a statement** (ADR 0050): a statement keeps
   the turn as said, and the rest stays only where the model reads it in the same words.
 

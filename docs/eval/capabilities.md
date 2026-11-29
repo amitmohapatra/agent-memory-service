@@ -468,6 +468,19 @@ replaced by the next one, so the context served only the newer; now both message
 said, dated, and the older one is no longer marked as replaced. Explicit personalization does
 not move: since ADR 0053 no rule or preference was read without a model.
 
+### Known miss: a model-named update the head does not read as a contradiction (2026-11-29)
+
+Haiku through the service, with the real NLI head (fp32 mDeBERTa, 2026-11-29), the corpus's
+`correction` case: "I prefer email updates." then, in the next conversation, "Actually, not
+email - I prefer Slack updates." The model read the second message as an update of the first
+(`op: update`, `target: 1`, "prefers to receive updates by Slack."), and the head scored the
+pair at 0.22 contradiction (0.18 the other way): below the change bar (0.4) a named update
+needs, so nothing is replaced and the old preference stays current and unmarked. The context
+still shows it only as "earlier:" beside the new one, from the preferences section's
+same-subject reading of the words (`context.standing._superseded`), not from the store. The
+store-judging check reports this case WRONG. Whether a model-named update decides on its own
+is part of a pending decision on models and rules; the replacement bars are unchanged.
+
 ## Known gaps
 
 These are what the baseline measured, recorded for the blocks that will close them. Each
