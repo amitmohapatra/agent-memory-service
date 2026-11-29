@@ -20,6 +20,7 @@ from memory_service.config.constants import CONTEXT
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.enums import EvidenceStatus, MessageRole
 from memory_service.domain.ids import new_id
+from memory_service.modules.context.demand import printed
 from memory_service.modules.context.sections import ToolsRequest
 from memory_service.modules.jobs.registry import register_handlers
 
@@ -191,3 +192,5 @@ async def test_memories_whose_scoring_is_cut_are_left_out_whole(
     assert bundle.missing_sections == ["standing_rules", "memories", "knowledge"]
     assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
     assert "INSUFFICIENT" not in bundle.render()
+    # priced as it prints, its INCOMPLETE line included
+    assert bundle.token_estimate == printed(bundle).token_estimate

@@ -9,6 +9,7 @@ import json
 import pytest
 
 from memory_service.modules.context.demand import NOTE, RELATED
+from memory_service.modules.ingestion.hierarchy import estimate_tokens
 from tests.integration.test_context_check import HEADERS, QUESTION, SHORT, TABLE, _read, _told
 from tests.integration.test_search_neighbours import SAID
 from tests.integration.test_statements_follow_the_user import _chat, _say
@@ -83,3 +84,28 @@ def test_the_route_takes_related(client) -> None:
         json={"query": QUESTION, "recall": RELATED, "format": "full"},
     )
     assert json.loads(full.text)["held"]["shown"] >= 1
+
+
+async def test_the_turns_around_a_memory_are_within_the_budget_as_printed(
+    container, uow_factory
+) -> None:
+    """The turns around a shown memory are added after the items are packed, so the packing
+    does not price them; what keeps the bound is the last step, which prices the context as
+    it prints and leaves out the lowest-ranked memories that do not fit."""
+    here = _chat()
+    for said in SAID:
+        await _say(container, uow_factory, here, said)
+    _few(container, 1)
+    builder = container.services["context_builder"]
+    elsewhere = _chat()
+    roomy = await builder.build(elsewhere, "Who went to the Tate Modern?", recall=RELATED)
+    [turn] = roomy.memories
+    assert turn.attributes.get("before") and turn.attributes.get("after")
+    printed = estimate_tokens(roomy.render())
+    assert roomy.token_estimate == printed
+    # one token short of that print: the memory and the turns around it do not fit
+    tight = await builder.build(
+        _chat(), "Who went to the Tate Modern?", recall=RELATED, token_budget=printed - 1
+    )
+    assert estimate_tokens(tight.render()) == tight.token_estimate <= printed - 1
+    assert SAID[0] not in tight.render() or SAID[2] not in tight.render()

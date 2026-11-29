@@ -171,6 +171,44 @@ def _unused(memories: Sequence[ContextItem]) -> list[UnusedEvidence]:
     ]
 
 
+#: The diagnostics key that says how many memories did not fit the budget as printed.
+NOTE_PRINTED: Final = "printed"
+
+
+def printed(bundle: ContextBundle) -> ContextBundle:
+    """``bundle`` with its estimate what it prints (``render``: each memory's line with its
+    handle, day, speaker and resolved dates, the pointer a memory shown above leaves in the
+    timeline, the headings and the legend), within its budget: when the print is over it, the
+    lowest-ranked memories that do not fit go - the most kept that fit - and stay evidence an
+    answer is checked against (``unused``); the diagnostics count them. Nothing goes that fits.
+    """
+    estimate = estimate_tokens(bundle.render())
+    if estimate <= bundle.token_budget or not bundle.memories:
+        return bundle.model_copy(update={"token_estimate": estimate})
+
+    def kept(n: int) -> ContextBundle:
+        return bundle.model_copy(update={"memories": bundle.memories[:n]})
+
+    low, high = 0, len(bundle.memories) - 1  # the most that fit is in low..high
+    while low < high:
+        mid = (low + high + 1) // 2
+        if estimate_tokens(kept(mid).render()) <= bundle.token_budget:
+            low = mid
+        else:
+            high = mid - 1
+    left = bundle.memories[low:]
+    fitted = kept(low)
+    return fitted.model_copy(
+        update={
+            "token_estimate": estimate_tokens(fitted.render()),
+            "evidence": bundle.evidence.model_copy(
+                update={"unused": [*bundle.evidence.unused, *_unused(left)][:UNUSED_MAX]}
+            ),
+            "diagnostics": {**bundle.diagnostics, NOTE_PRINTED: {"left": len(left)}},
+        }
+    )
+
+
 def said_once(bundle: ContextBundle) -> ContextBundle:
     """``bundle`` with each statement once. Left out: a memory a profile line states word for
     word (a rule or preference that applies is listed, dated, in the profile), with the message

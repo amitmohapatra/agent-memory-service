@@ -11,6 +11,7 @@ import json
 import pytest
 
 from memory_service.domain.enums import Lifetime, MemoryType, MessageRole, Visibility
+from memory_service.modules.context import builder as builder_module
 from tests.integration.test_memory import _memories
 from tests.integration.test_replacement_across_conversations import _scripted
 from tests.integration.test_statements_follow_the_user import _chat, _say
@@ -307,13 +308,15 @@ async def _context(container, budget: int):
 
 
 async def test_a_small_budget_still_carries_the_user_block_and_the_rules(
-    container, uow_factory
+    container, uow_factory, monkeypatch
 ) -> None:
     """A harness that does not know its model's window asks for 2,000 tokens, of which the
     pinned sections may take half, and the profile is whole or cut to its standing sections.
     The room for more self-descriptions must not cost what a context of that size held: the
     user's name and their rules. The first lines of ``about_user`` are pinned as they were
-    (four lines, 600 characters); the further ones take only the room the memories leave."""
+    (four lines, 600 characters); the further ones take only the room the memories leave.
+    Fewer memories fit 2,000 tokens than 8,000 now that what the context prints is counted,
+    so at each budget the memories are compared with the same budget's without the lines."""
     await _works_at_a_retailer(container, uow_factory)
     bundle, sections = await _context(container, 2000)
     assert "Alex Morgan" in sections.get("user", "")
@@ -322,12 +325,27 @@ async def test_a_small_budget_still_carries_the_user_block_and_the_rules(
     assert sections.get("about_user")
     assert bundle.token_estimate <= 2000
 
+    built_about = {2000: sections["about_user"]}
     roomy, sections = await _context(container, 8000)
     assert "Alex Morgan" in sections["user"]
     assert len(sections["about_user"].splitlines()) == 16
-    assert [m.item_id for m in roomy.memories] == [m.item_id for m in bundle.memories], (
-        "the memories are what they are without the further lines"
-    )
+    built_about[8000] = sections["about_user"]
+
+    # the same contexts with no further self-descriptions at all
+    monkeypatch.setattr(builder_module, "with_more_about", lambda profile, room: (profile, 0))
+    # and built afresh, not served from what the first builds cached
+    builder = container.services["context_builder"]
+    monkeypatch.setattr(builder, "cache", None)
+    monkeypatch.setattr(builder, "semantic_cache", None)
+    for budget, built in ((8000, roomy), (2000, bundle)):
+        without, _ = await _context(container, budget)
+        assert not without.cache_hit
+        # a statement is shown once: what the further lines state is not shown again as a
+        # memory, and nothing else is gone to make room for them
+        stated = built_about[budget]
+        assert [m.item_id for m in built.memories] == [
+            m.item_id for m in without.memories if m.text not in stated
+        ], f"at {budget} the memories are what they are without the further lines"
 
 
 async def test_further_self_descriptions_take_only_the_room_the_memories_leave(
