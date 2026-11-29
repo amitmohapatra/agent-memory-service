@@ -1,4 +1,4 @@
-# ADR 0055: With no model, memory is recall-only
+# ADR 0056: With no model, memory is recall-only
 
 **Status:** accepted; supersedes the no-model half of 0053, amends 0047 and 0050
 

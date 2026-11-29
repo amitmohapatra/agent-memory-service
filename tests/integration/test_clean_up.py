@@ -244,7 +244,7 @@ async def test_an_attribute_the_patterns_read_into_a_statement_goes_unless_the_m
     """A statement keeps the turn as said; who the patterns said the person is stays only
     where the model reads it in the same words. "Priya's card says: My email is
     priya@example.com." is a statement about Priya, and the patterns made her e-mail the
-    speaker's, replacing the speaker's own (ADR 0055); forgotten, the speaker's holds again."""
+    speaker's, replacing the speaker's own (ADR 0056); forgotten, the speaker's holds again."""
     own, card = "My email is alex@example.com.", "Priya's card says: My email is priya@example.com."
     chat = _chat()
     await _stored_by_the_patterns(container, uow_factory, chat, own, card)

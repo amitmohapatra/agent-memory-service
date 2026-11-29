@@ -29,7 +29,7 @@ A statement keeps the turn as said, and what the patterns read of it only where 
 reads it in the same words - a rule, instruction or preference as one of the person's own:
 "Keep it up!" said to a friend, "My manager says: always cc her on reports" and "Priya's card
 says: My email is priya@example.com." are statements, and the patterns made each a rule,
-instruction or e-mail address of the person who said it (ADR 0053, 0055).
+instruction or e-mail address of the person who said it (ADR 0053, 0056).
 
 Without ``--apply`` nothing changes: the report says what would be forgotten. It only
 removes: nothing is added or reworded. A message the model may not read, or does not answer for, is left

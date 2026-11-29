@@ -61,7 +61,7 @@ async def _told(container, uow_factory) -> None:
         for said in (TABLE, HOLIDAY):
             await _say(container, uow_factory, earlier, said)
     # what they said of their work, as a store written before memory was recall-only marked
-    # it (ADR 0055): the about_user section
+    # it (ADR 0056): the about_user section
     with as_the_patterns_stored(container):
         for said in (LAPTOPS, BOOKS):
             await _say(container, uow_factory, earlier, said)

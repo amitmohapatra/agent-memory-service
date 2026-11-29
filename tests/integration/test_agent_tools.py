@@ -321,7 +321,7 @@ async def test_the_graphs_facts_are_a_kind_a_search_can_ask_for(container, uow_f
 
     earlier = _chat()
     # recorded as events: the rules read the facts the graph holds (with no model a person's
-    # own message is kept as said, nothing read from it: ADR 0055)
+    # own message is kept as said, nothing read from it: ADR 0056)
     for said in ("The Coach tote is short of stock at stores 12 and 40.", "Dana manages store 40."):
         await _say(container, uow_factory, earlier, said, role=MessageRole.EVENT)
     tools = container.services["agent_tools"]

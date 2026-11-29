@@ -195,7 +195,7 @@ def test_an_identifier_is_exact_in_any_language_and_english_still_routes() -> No
 async def _memory(text: str):
     native = NativeMemoryIntelligence(MemoryIntelligenceSettings())
     observation = _obs(text)
-    # the rules' reading, else the turn as said (a person's message keeps only that, ADR 0055)
+    # the rules' reading, else the turn as said (a person's message keeps only that, ADR 0056)
     made = await native.extract(observation, CTX) or await native.said(observation, CTX)
     candidate = await native.classify(made[0], CTX)
     memory = build_memory(candidate, CTX, now=NOW)

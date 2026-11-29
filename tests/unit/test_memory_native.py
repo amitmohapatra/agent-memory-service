@@ -68,7 +68,7 @@ async def _extract(native, text, **kw):
 
 
 async def _said(native, text, **kw):
-    """The message as said (``said``): with no model, all that is kept of it (ADR 0055)."""
+    """The message as said (``said``): with no model, all that is kept of it (ADR 0056)."""
     return [
         await native.classify(c, kw.get("ctx", CTX))
         for c in await native.said(_obs(text, **kw), kw.get("ctx", CTX))
@@ -224,7 +224,7 @@ async def test_extraction_rules(native, text, mtype, predicate, obj) -> None:
     assert c.memory_type is mtype and c.predicate == predicate and c.object == obj
     assert c.evidence[0].message_id == "msg_1" and c.evidence[0].source_type == "message"
     # the turn as said is the provider's ``said`` (with no model, all that a person's message
-    # keeps: ADR 0055), with the same source; the rules' reading carries none of it
+    # keeps: ADR 0056), with the same source; the rules' reading carries none of it
     assert [v for v in cands if v.category == "verbatim_turn"] == []
     turns = await _said(native, text)
     assert [(v.content, v.evidence[0].message_id) for v in turns] == [(text, "msg_1")]
@@ -533,7 +533,7 @@ async def test_managing_preferring_and_a_question_are_no_lasting_preference(nati
 )
 async def test_what_the_user_says_of_their_own_setup_is_a_self_description(native, text) -> None:
     """The rules' reading of a self-description (what an event or feedback still goes
-    through); a person's message is kept as said with no such mark (ADR 0055)."""
+    through); a person's message is kept as said with no such mark (ADR 0056)."""
     assert self_description(text, native.labeller.lexical(text))
     assert not any(c.self_description for c in await native.said(_obs(text), CTX))
 

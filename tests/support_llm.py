@@ -166,7 +166,7 @@ class Reads:
     to words of the memory it gives a newer value for: shown that memory among KNOWN, the
     reader names it (``update n``), as the model does. Any other message is a statement it
     reads nothing more from. With no model a message is kept as said and nothing is read from
-    it (ADR 0055): a test of what a value does once held gets it the way a deployment does."""
+    it (ADR 0056): a test of what a value does once held gets it the way a deployment does."""
 
     def __init__(
         self,
@@ -250,7 +250,7 @@ def reading(
 @contextmanager
 def as_the_patterns_stored(container: Any) -> Iterator[None]:
     """The pipeline as it read a person's message with no model before memory was
-    recall-only (ADR 0053, 0055): what the word patterns read of it, and the turn as said
+    recall-only (ADR 0053, 0056): what the word patterns read of it, and the turn as said
     marked with what the labeller read of the whole message (its kind, a standing
     instruction, a description of the speaker) - a store kept from then, which the clean-up
     of ADR 0050 is for and the context still reads."""

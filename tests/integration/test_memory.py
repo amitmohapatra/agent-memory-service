@@ -50,7 +50,7 @@ async def _memories(uow_factory, ctx, container, **kw):
 
 
 async def test_observation_becomes_memories_and_is_recallable(container, uow_factory) -> None:
-    """With no model memory is recall-only (ADR 0055): the message is kept as it was said,
+    """With no model memory is recall-only (ADR 0056): the message is kept as it was said,
     for its user wherever they ask, found by a search and by its id - and nothing is read
     out of it (no name, timezone or preference of the person)."""
     said = "My name is Amit and my timezone is Europe/Berlin. I prefer concise answers with code."
@@ -87,7 +87,7 @@ async def test_observation_becomes_memories_and_is_recallable(container, uow_fac
 
 async def test_reinforce_supersede_and_history(container, uow_factory) -> None:
     """Consolidation of what the patterns read, which with no model is an event's (a person's
-    message is kept as said, ADR 0055): the same value reinforces, a new one supersedes."""
+    message is kept as said, ADR 0056): the same value reinforces, a new one supersedes."""
 
     await _observe(
         container, uow_factory, U1, "My timezone is Europe/Berlin.", kind=ObservationKind.EVENT

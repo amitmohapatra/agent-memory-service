@@ -31,7 +31,7 @@ class ModelAccess:
 #: No policy row at any level: every use but the opt-in ones, and reads assisted. Without a
 #: key this allows nothing in automatic mode, because nothing can pay (``LLMAssist.wants``).
 #: What a service with no model reachable says of its memory, where it says what it runs
-#: (``/version``'s ``degraded``, the startup log): ADR 0055.
+#: (``/version``'s ``degraded``, the startup log): ADR 0056.
 RECALL_ONLY = (
     "memory: recall-only - no model is configured, so each message is kept as said and "
     "retrieved, and nothing is read from it (no rule, preference or profile of the person); "

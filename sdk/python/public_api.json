@@ -203,6 +203,7 @@
     "knowledge": "list[ContextPassage] = ...",
     "memories": "list[ContextMemory] = ...",
     "missing_evidence": "list[str] = ...",
+    "missing_sections": "list[str] = ...",
     "profile": "list[PinnedBlock] = ...",
     "skills": "list[SkillView] = ...",
     "summaries": "list[ContextSummary] = ...",
@@ -1055,6 +1056,7 @@
     "diagnostics": "dict[str, Any] | None = None",
     "evidence_status": "Literal['COMPLETE', 'INCOMPLETE', 'INSUFFICIENT'] = 'COMPLETE'",
     "memory_ids": "list[str] = ...",
+    "missing_sections": "list[str] = ...",
     "rendered": "str (required)",
     "token_estimate": "int (required)",
     "tools": "list[ToolChoiceBrief] | None = None"
@@ -1503,5 +1505,5 @@
    "signature": "() -> 'MemoryContext | None'"
   }
  },
- "version": "0.6.17"
+ "version": "0.6.18"
 }

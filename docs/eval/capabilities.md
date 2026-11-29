@@ -438,9 +438,9 @@ Most failures have the same few causes:
 - **Forgetting.** In a same session, the context keeps the removal and drops the replacement. For example, it carries "GEN-T1 has been removed" but not `UPS-4`.
 - **Scale is 0 on every surface.** The monthly records are multi-line, and extraction stores single-line memories rather than the records, so no period label (evidence) comes back. Writing the scale tenant made about 70,000 memories out of 8,938 turns. Graph enrichment then drains at about 30 jobs per minute per tenant and was still hours behind when the questions started. That backlog sits on the shared worker's `graph` queue. The eval records it and does not wait it out.
 
-### No model: before and after recall-only (ADR 0055, 2026-11-29)
+### No model: before and after recall-only (ADR 0056, 2026-11-29)
 
-With no model a person's message is kept as said and nothing is read from it (ADR 0055); the
+With no model a person's message is kept as said and nothing is read from it (ADR 0056); the
 word patterns had read attributes and descriptions of the person out of it. One `nollm` run
 on each side, same harness and host: English, every capability but scale, the context in a
 new session (1,060 phrasings), a hashed encoder in both arms (the frozen encoders were not on

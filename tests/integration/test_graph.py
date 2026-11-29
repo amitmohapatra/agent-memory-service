@@ -181,7 +181,7 @@ async def test_memory_facts_supersession_and_as_of(container, uow_factory, monke
         )
         await uow.commit()
     # recorded as events of the user: the rules read the fact (with no model a person's own
-    # message is kept as said and nothing is read from it, ADR 0055)
+    # message is kept as said and nothing is read from it, ADR 0056)
     await _observe(container, uow_factory, ctx, "I work at ACME Corp.", ObservationKind.EVENT)
     graph = container.services["graph"]
     first = await graph.query(ctx, entities=["ACME Corp"])

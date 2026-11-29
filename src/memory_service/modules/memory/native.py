@@ -664,7 +664,7 @@ class NativeMemoryIntelligence:
     ) -> list[MemoryCandidate]:
         """A person's message as it was said: beside the model's reading of it
         (``modules.memory.gapfill``), and with no model all that is kept of it (ADR
-        0055). Every piece of the turn (``_verbatim``), whatever a pattern would read. It
+        0056). Every piece of the turn (``_verbatim``), whatever a pattern would read. It
         carries the change it makes to what was said before - a correction, a status, a
         start or an end, which the replacement of earlier statements and the search read -
         and nothing of what it says about its speaker: whether it is their rule or describes

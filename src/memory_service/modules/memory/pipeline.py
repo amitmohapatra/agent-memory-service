@@ -746,7 +746,7 @@ class ObservationPipeline:
         self, observation: Observation, ctx: MemoryExecutionContext
     ) -> list[MemoryCandidate]:
         """What is kept of ``observation`` when no model reads it. Memory with no model is
-        recall-only (ADR 0055): a person's message is kept as said (the provider's ``said``)
+        recall-only (ADR 0056): a person's message is kept as said (the provider's ``said``)
         and nothing is read out of it - no rule, preference, attribute or description of the
         person. Word patterns filed a pasted bio's e-mail as the person's, "My sister lives
         in Paris" as their own setup, and kept "my flight is on March 12" as a line about

@@ -70,7 +70,7 @@ PROFILES: dict[str, tuple[dict, Overrides]] = {
         },
         Overrides(cache="memory", tasks="memory", search="memory", blob="memory"),
     ),
-    # no generative model at all: memory is recall-only (ADR 0055), each message kept as said
+    # no generative model at all: memory is recall-only (ADR 0056), each message kept as said
     "no-llm": (
         {"models": {"llm": {"enabled": False}}},
         Overrides(cache="memory", tasks="memory", search="memory", blob="memory"),
@@ -124,7 +124,7 @@ async def test_the_profile_wires_and_can_answer(profile, make_settings, tmp_path
         fact = "My timezone is Europe/Berlin."
         if name != "no-llm":
             # a model reads who the person is (the scripted one: no endpoint is reachable
-            # here); with none, memory is recall-only (ADR 0055) and nothing is read
+            # here); with none, memory is recall-only (ADR 0056) and nothing is read
             reads(container, profiles=[fact])
         uow_factory = container.services["uow_factory"]
         async with uow_factory() as uow:

@@ -1,4 +1,4 @@
-"""With no model, memory is recall-only (ADR 0055): a person's message is kept as it was said
+"""With no model, memory is recall-only (ADR 0056): a person's message is kept as it was said
 and retrieved, and nothing is read out of it - no rule, preference, attribute or description
 of the person. So nothing a person pastes overwrites who they are, another person's life is
 never listed as theirs, and no profile line can keep a value a later message corrected: the

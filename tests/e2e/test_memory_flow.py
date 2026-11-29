@@ -53,7 +53,7 @@ def test_messages_and_events_become_memories(client) -> None:
     ]
     by_pred = {m["predicate"]: m for m in mems}
     # with no model memory is recall-only: the person's message is kept as said, and nothing
-    # (a timezone, a preference) is read from it (ADR 0055)
+    # (a timezone, a preference) is read from it (ADR 0056)
     assert set(by_pred) == {"said", "decided"}
     tz = by_pred["said"]
     assert tz["content"] == "My timezone is Europe/Berlin and I prefer concise answers."

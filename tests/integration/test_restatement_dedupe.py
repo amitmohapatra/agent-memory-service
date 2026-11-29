@@ -2,7 +2,7 @@
 keep two. Through the real write path (the hard extraction eval's ``dup-1`` and ``dup-2``).
 
 The statements are events recorded for the user: with no model a person's own message is
-kept as said and nothing is read from it (ADR 0055), and the rules' reading and
+kept as said and nothing is read from it (ADR 0056), and the rules' reading and
 consolidation are what events still go through. Compared only within its own anchor, a
 restatement became a second memory. The hermetic suite's encoder and NLI head are stand-ins
 that read no meaning, so the provider gets the frozen models' scores for these sentences;

@@ -4,7 +4,7 @@ they run. A request that shares no word with it ("How do I install the VPN clien
 answered for that setup, as an assistant's saved memories are. Bounded, the user's own and their
 workspace's only, and a corrected value never comes back.
 
-With no model nothing is read from a person's message any more (ADR 0055), and a model's
+With no model nothing is read from a person's message any more (ADR 0056), and a model's
 reading of who they are goes to the ``user`` block: the section shows what a store written
 before then marked as a self-description, which it still holds until it is cleaned up
 (``as_the_patterns_stored``)."""

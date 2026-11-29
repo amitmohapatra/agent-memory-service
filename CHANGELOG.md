@@ -7,7 +7,7 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
-### Changed (service): with no model, memory is recall-only (ADR 0055)
+### Changed (service): with no model, memory is recall-only (ADR 0056)
 
 - **A person's message with no model is kept as said and retrieved, and nothing is read from
   it** - no e-mail, role, employer, timezone or description of the person either, on top of
@@ -30,6 +30,28 @@ each entry says which one moved. Decisions behind each change are in the
   (the old employer stayed current at the head's 0.53 for "moved to Globex in October 2026").
 - **The clean-up reads every pattern reading of a statement**: an attribute too stays only
   where the model reads it in the same words.
+
+### Changed (service, SDK 0.6.18): a context answers with what is ready at its deadline (ADR 0055)
+
+- **A context that reaches its deadline is answered 200 with the parts that are ready**,
+  instead of the read deadline's 504, which a client retried after its 5 s `Retry-After` to the
+  same cost: a context over 5 s cost a caller 35 s and then nothing. The deadline
+  (`ContextSettings.ready_seconds`) is the read's 5 s less the second a read keeps for what
+  follows. The profile, the conversation and its summary and the learned skills are always
+  waited for; the parts that can be slow are cancelled at it, and waited for until they have
+  stopped.
+- **`missing_sections` (new, optional, both forms) names what it was answered without**:
+  `standing_rules`, `memories`, `knowledge`, `earlier_chats`, `tools`; absent when the context
+  is whole. `evidence_status` keeps its meaning, computed from what was read: a list, not a
+  new status value, so a client that validates the status is unchanged.
+- **A context answered without some of its parts is never cached**: the next request for it is
+  built again.
+- **A context ready in time is unchanged**, byte for byte (104 contexts compared on a seeded
+  store).
+- SDK: `PromptContext.missing_sections` and `ContextBundle.missing_sections`. A context call
+  that times out (the client's timeout, or the service's 504) is not sent again: it would take
+  as long again (`transport.ANSWERED_BY_DEADLINE`). A context the service could not take (503,
+  a refused connection) is still retried, and every other call's retries are as they were.
 
 ### Changed (service): the thread's turns come before the learned skills and tools
 

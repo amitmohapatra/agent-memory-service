@@ -160,7 +160,7 @@ async def test_a_value_replaced_in_a_later_conversation_is_closed(
     assert forms, "the old statement is kept, as history"
     assert all(m.temporal.status is TemporalStatus.SUPERSEDED for m in forms)
     assert all(replaced_by(m.system_metadata) for m in forms)
-    # with no model the turn is all that is kept of it (ADR 0055)
+    # with no model the turn is all that is kept of it (ADR 0056)
     assert {m.system_metadata["category"] for m in forms} == {"verbatim_turn"}
 
     for where in (may, _chat()):  # the same conversation, and a new one

@@ -237,7 +237,7 @@ async def _tour(memory: MemoryClient) -> int:
         preds = {m.predicate: m for m in mems if m.predicate}
         assert "decided" in preds, set(preds)
         # with no model memory is recall-only: the person's message is kept as said, and
-        # nothing - no employer, no preference - is read from it (ADR 0055)
+        # nothing - no employer, no preference - is read from it (ADR 0056)
         [turn] = [m for m in mems if "my favourite editor is neovim" in m.content]
         assert (turn.predicate, turn.memory_type) == ("said", "OBSERVATION"), turn
         assert turn.visibility == "USER" and turn.evidence[0].source_type == "message"
@@ -250,7 +250,7 @@ async def _tour(memory: MemoryClient) -> int:
 
     async def correct() -> str:
         # with no model a correction is kept as said beside what it corrects, each dated;
-        # with a model the reading of the earlier value is replaced (ADR 0055)
+        # with a model the reading of the earlier value is replaced (ADR 0056)
         await user.history.add([("USER", "Actually, my favourite editor is now helix.")])
         await asyncio.sleep(0.5)
         said = {m.content async for m in user.advanced.memories.iter()}

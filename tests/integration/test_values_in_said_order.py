@@ -1,7 +1,7 @@
 """Of two values of one slot, the one said later stays current, whatever order they are read in.
 
 The values are read by the model (scripted: ``tests.support_llm.reads``; with no model a
-message is kept as said and no value is read from it, ADR 0055), and the replacement path
+message is kept as said and no value is read from it, ADR 0056), and the replacement path
 judges the pair (a trained head, scripted). N3, reproduced at the API without a model: "I work at Globex now." (said 5 days ago) sent
 first, then "I work at ACME Corp." (said 45 days ago) in a separate call. Globex was closed
 and ACME kept current: replacement followed the order of reading, not when each was said. The

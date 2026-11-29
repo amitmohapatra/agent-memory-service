@@ -90,7 +90,7 @@ async def _classified(native, observation: Observation, ctx: MemoryExecutionCont
 
 async def _read(native, observation: Observation, ctx: MemoryExecutionContext = USER):
     """What the rules read of a message and the turn as said (``said``), last: the readers
-    these tests are about. With no model a person's message keeps only the turn (ADR 0055);
+    these tests are about. With no model a person's message keeps only the turn (ADR 0056);
     the rules still read events, imports and feedback."""
     made = [*await native.extract(observation, ctx), *await native.said(observation, ctx)]
     return [await native.classify(c, ctx) for c in made]

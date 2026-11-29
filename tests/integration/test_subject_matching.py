@@ -8,7 +8,7 @@ identifier never does.
 
 The statements are events recorded for the user: the matcher reads what the word patterns
 read, and with no model a person's own message is kept as said with nothing read from it
-(ADR 0055); an event is still read by the patterns (it follows its user, ADR 0043)."""
+(ADR 0056); an event is still read by the patterns (it follows its user, ADR 0043)."""
 
 from __future__ import annotations
 

@@ -22,7 +22,7 @@ pytestmark = pytest.mark.integration
 U1 = MemoryExecutionContext(tenant_id="acme", user_id="u1", workspace_id="ws1")
 #: This shape is one the rule extractor turns into a SEMANTIC fact about "release review",
 #: recorded as an event (with no model a person's own message is kept as said, nothing read
-#: from it: ADR 0055). A verbatim turn is never connected by this pass.
+#: from it: ADR 0056). A verbatim turn is never connected by this pass.
 OLD = "The release review is on Tuesdays at 15:00."
 NEW = "The release review is on Thursdays at 15:00."
 

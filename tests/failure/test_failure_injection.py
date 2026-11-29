@@ -209,7 +209,7 @@ async def test_cache_flush_mid_flow_changes_nothing(container, uow_factory) -> N
     ]
     await container.tasks.drain()
     await container.tasks.drain()
-    # both kept, once each, as said (with no model nothing is read from them: ADR 0055)
+    # both kept, once each, as said (with no model nothing is read from them: ADR 0056)
     said = [m.content for m in await _memories(container, ctx)]
     assert sorted(said) == sorted(
         ["I prefer concise answers and my timezone is Europe/Berlin.", "Also, I work at ACME Corp."]

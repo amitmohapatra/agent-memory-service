@@ -58,7 +58,7 @@ def test_a_stand_in_classifier_is_declared_degraded(make_settings, make_override
 def test_a_service_with_no_model_says_its_memory_is_recall_only(
     make_settings, make_overrides, endpoint
 ) -> None:
-    """With no model memory keeps each message as said and reads nothing from it (ADR 0055):
+    """With no model memory keeps each message as said and reads nothing from it (ADR 0056):
     an operator reads that where the service says what it runs, not in a design document."""
     settings = make_settings(**({"LLM_BASE_URL": endpoint} if endpoint else {}))
     with TestClient(

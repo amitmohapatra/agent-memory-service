@@ -1903,6 +1903,28 @@
             "description": "required companion evidence that is not there",
             "title": "Missing Evidence"
           },
+          "missing_sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "standing_rules",
+                    "memories",
+                    "knowledge",
+                    "earlier_chats",
+                    "tools"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parts of the context not ready by the request's deadline, which it was answered without - standing_rules (the profile block), memories (with their earlier values, graph facts and summaries), knowledge, earlier_chats, tools - in that order; absent when the context is whole. evidence_status says what was read; memory_search reaches the rest.",
+            "title": "Missing Sections"
+          },
           "profile": {
             "anyOf": [
               {
@@ -6117,6 +6139,28 @@
             ],
             "description": "the ids of the memories rendered shows, in bundle order (absent when none): what a verdict on the answer cites (evidence_refs), so it moves their confidence",
             "title": "Memory Ids"
+          },
+          "missing_sections": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "standing_rules",
+                    "memories",
+                    "knowledge",
+                    "earlier_chats",
+                    "tools"
+                  ],
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The parts of the context not ready by the request's deadline, which it was answered without - standing_rules (the profile block), memories (with their earlier values, graph facts and summaries), knowledge, earlier_chats, tools - in that order; absent when the context is whole. evidence_status says what was read; memory_search reaches the rest.",
+            "title": "Missing Sections"
           },
           "rendered": {
             "description": "prompt-ready; items are cited by handle ([m1], [d2]...)",

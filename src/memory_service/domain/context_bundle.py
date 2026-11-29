@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,6 +33,18 @@ from memory_service.domain.memory import (
 from memory_service.domain.predicates import is_multi_valued
 from memory_service.domain.tools import SkillView, ToolCandidate, ToolHints
 
+#: What ``missing_sections`` may name, in the order it lists them: the parts of a context that
+#: can be cut at its deadline, each by the name a caller reads it under (a ``profile`` block,
+#: or a field of the full form). ``memories`` is everything ranked for the question - the
+#: memories, their earlier values, graph facts and summaries - and is named too when only the
+#: follow-up search was cut (the first ranking is in the context); ``knowledge`` the document
+#: passages ranked with them. The API's schema takes this type; the tuple is its values.
+MissingSection = Literal["standing_rules", "memories", "knowledge", "earlier_chats", "tools"]
+MISSING_SECTIONS: tuple[MissingSection, ...] = get_args(MissingSection)
+#: The parts whose absence leaves the read of memory for the question incomplete: a context
+#: answered without them is INCOMPLETE, never COMPLETE (not all was read) and never
+#: INSUFFICIENT (nothing read is not nothing held).
+RANKED_SECTIONS: frozenset[MissingSection] = frozenset({"memories", "knowledge"})
 #: The native graph's link between a memory's speaker and an entity it names.
 MENTIONS = "mentions"
 #: Tool candidates the rendered Tools section shows (the next step is shown even past it).
@@ -565,6 +577,9 @@ class ContextBundle(BaseModel):
     #: points to one (ADR 0044): quoted as said, never evidence for a current claim
     earlier_chats: list[EarlierChatLine] = Field(default_factory=list)
     evidence: EvidenceReport
+    #: the parts of the context not ready by the read's deadline, which it was answered
+    #: without (:data:`MISSING_SECTIONS` names them): empty when it is whole, never cached
+    missing_sections: list[MissingSection] = Field(default_factory=list)
     token_budget: int
     token_estimate: int
     cache_hit: bool = False

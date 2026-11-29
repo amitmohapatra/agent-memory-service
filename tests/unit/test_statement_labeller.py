@@ -413,7 +413,7 @@ async def _extract(text: str, labeller: StatementLabeller | None = None):
 
 
 async def _said(text: str, labeller: StatementLabeller | None = None):
-    """The turn as said (``said``): with no model, all a person's message keeps (ADR 0055)."""
+    """The turn as said (``said``): with no model, all a person's message keeps (ADR 0056)."""
     native = NativeMemoryIntelligence(MemoryIntelligenceSettings(), labeller=labeller)
     return [await native.classify(c, CTX) for c in await native.said(_obs(text), CTX)]
 

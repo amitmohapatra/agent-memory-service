@@ -101,7 +101,7 @@ async def test_cross_thread_insight_is_recalled_and_hidden_after_source_deletion
     second = agent.model_copy(update={"thread_id": "follow-up"})
     reader = agent.model_copy(update={"thread_id": "new-session"})
     shared = ProcessingHints(visibility=Visibility.WORKSPACE)
-    # recorded as an event: what the rules read into a fact (ADR 0055)
+    # recorded as an event: what the rules read into a fact (ADR 0056)
     await _observe(
         container, uow_factory, first, ATLAS[0], kind=ObservationKind.EVENT, hints=shared
     )

@@ -2,7 +2,7 @@
 
 A user message is kept as it was said, in the background; with a model the service also reads
 what it says of the user ("my timezone is ..."), and with none it reads nothing (recall-only,
-ADR 0055). ``remember`` states a memory directly. When a fact changes, the old one is superseded, not
+ADR 0056). ``remember`` states a memory directly. When a fact changes, the old one is superseded, not
 deleted: it stays readable in a temporal view and is never served as current. ``search``
 (``POST /v1/recall``) returns ranked items without assembling a bundle, and ``forget`` takes
 one out of everything.

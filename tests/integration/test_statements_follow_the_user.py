@@ -81,7 +81,7 @@ async def test_a_code_said_in_one_chat_is_answered_in_the_next(container, uow_fa
     assert "8492" in await _recalled(container, tuesday, ASK)
 
     said = [m for m in await _memories(uow_factory, monday, container) if "8492" in m.content]
-    # with no model, the user's words as said, theirs, and nothing read from them (ADR 0055)
+    # with no model, the user's words as said, theirs, and nothing read from them (ADR 0056)
     assert {m.system_metadata["category"] for m in said} == {"verbatim_turn"}
     assert all(m.visibility is Visibility.USER for m in said)
     assert all(m.content == CODE for m in said), "the exact sentence, never a paraphrase"

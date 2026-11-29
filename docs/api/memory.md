@@ -76,7 +76,7 @@ the assistant's side without a run id, and its advice is not the user's rule or 
 
 ### With a model, the model reads a person's message first
 
-**Production needs a model.** Without one, memory is **recall-only** (ADR 0055): each
+**Production needs a model.** Without one, memory is **recall-only** (ADR 0056): each
 person's message is kept as it was said, dated, and retrieved - by a search and in a
 context's memories - and nothing is read out of it: no rule, instruction or preference, and
 no e-mail address, role, employer, timezone or description of the person. So there is no
