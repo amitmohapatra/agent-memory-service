@@ -33,7 +33,7 @@ import asyncio
 import itertools
 import math
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, cast
@@ -305,11 +305,14 @@ def _passage(text: str, weight: dict[str, float], chars: int) -> str:
     return " ".join(out)
 
 
-def _answers(wanted: set[str], read: Sequence[Message]) -> tuple[list[Message], dict[str, float]]:
+def _answers(
+    wanted: set[str], read: Sequence[Message], words: Mapping[str, set[str]]
+) -> tuple[list[Message], dict[str, float]]:
     """The assistant's messages of ``read`` within :data:`EARLIER_CHAT_SHARE` of the one that
     best matches the query, best first (the newest among equals), and the query words'
-    weights over ``read``."""
-    said = [_words(m.content) for m in read]
+    weights over ``read``. ``words``: each message's words by its id, read once for both of
+    a section's readings (its newest and its further messages)."""
+    said = [words[m.message_id] for m in read]
     weight = _weights(wanted, said)
     answers = [
         (n, m)
@@ -775,8 +778,9 @@ class Searcher:
             [m for m in rows if m.thread_id != ctx.thread_id and m.kind is MessageKind.VISIBLE]
             for rows in (found[:OWNED_SCAN], found)
         )
-        pinned = _answers(wanted, newest)[0][:EARLIER_CHAT_LINES]
-        answers, weight = _answers(wanted, further)
+        words = {m.message_id: _words(m.content) for m in further}
+        pinned = _answers(wanted, newest, words)[0][:EARLIER_CHAT_LINES]
+        answers, weight = _answers(wanted, further, words)
         ids = {m.message_id for m in pinned}
         more = [m for m in answers if m.message_id not in ids]
         kept = [*pinned, *more[: EARLIER_CHAT_MORE_LINES - len(pinned)]]
