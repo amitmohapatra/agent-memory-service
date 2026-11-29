@@ -12,22 +12,29 @@ is the same build - the standing sections read the request's vectors, and the ev
 report still says whether memory holds something for the request - and what was ranked is
 left out of what is carried. Everything left out is one search away (``/v1/recall``, the
 ``memory_search`` tool: its kinds are these sections).
+
+Between the two, a caller can ask for the most related few (``recall: "related"``,
+``related``): the best-ranked memories, each with the turns around it, and what memory found
+beside them said in counts - so the reader answers from the few when they hold the answer and
+knows when to search for the rest.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Sequence
-from typing import Final
+from typing import Final, Literal
 
 from memory_service.domain.context_bundle import (
     ContextBundle,
     ContextItem,
+    HeldView,
     UnusedEvidence,
+    _head_with_siblings,
     earlier_chats_section,
 )
 from memory_service.domain.graph import BOOKKEEPING_LAYERS, layer_for
-from memory_service.domain.memory import KEPT_AS_SAID, unverified_representation
+from memory_service.domain.memory import KEPT_AS_SAID, speaker_of, unverified_representation
 from memory_service.modules.context.standing import stated
 from memory_service.modules.ingestion.hierarchy import estimate_tokens
 from memory_service.modules.retrieval.engine import UNUSED_MAX
@@ -56,11 +63,7 @@ def standing(bundle: ContextBundle) -> ContextBundle:
     evidence the bundle does not carry (``unused``), which an answer is still checked
     against. The diagnostics count what was left, by section."""
     left = {name: len(getattr(bundle, name)) for name in (*RANKED, SAID)}
-    found = [
-        UnusedEvidence(item_id=m.item_id, kind="memory", text=m.text)
-        for m in bundle.memories
-        if not unverified_representation(m.attributes)
-    ]
+    found = _unused(bundle.memories)
     saved = sum(i.token_estimate for name in RANKED for i in getattr(bundle, name)) + sum(
         estimate_tokens(part) for part in earlier_chats_section(bundle.earlier_chats)
     )
@@ -77,6 +80,95 @@ def standing(bundle: ContextBundle) -> ContextBundle:
             },
         }
     )
+
+
+#: What a caller asks for to get the most related few of what is ranked (``related``).
+RELATED: Final = "related"
+#: What a context carries of what is ranked: everything (true), nothing (false, ``standing``)
+#: or the most related few (``RELATED``).
+Recall = Literal[True, False, "related"]
+
+
+def related(bundle: ContextBundle, *, memories: int, passages: int) -> ContextBundle:
+    """``bundle`` with the most related few of what retrieval ranked, and what it left said
+    (``HeldView``): the ``memories`` best-ranked memories, each with the memories read from
+    the same message (the renderer's head, ``_head_with_siblings``), the ``passages``
+    best-ranked document passages, and what the assistant answered in earlier conversations
+    (found for a question that points to one). The rest of what is ranked - the other
+    memories and passages, earlier values, graph facts, summaries - is left to a search, as
+    ``standing`` leaves all of it: the memories left stay evidence an answer is checked
+    against (``unused``), and the diagnostics count what was left, by section.
+
+    Between carrying everything ranked (about a hundred memories where one or two answer)
+    and nothing: the reader answers from the few when they hold the answer, and knows from
+    the counts when they do not."""
+    shown = _head_with_siblings(bundle.memories, memories)
+    kept = {m.item_id for m in shown}
+    left_memories = [m for m in bundle.memories if m.item_id not in kept]
+    knowledge = bundle.knowledge[:passages]
+    dropped = {
+        "memories": left_memories,
+        "knowledge": bundle.knowledge[passages:],
+        **{name: getattr(bundle, name) for name in ("history", "graph_facts", "summaries")},
+    }
+    saved = sum(i.token_estimate for items in dropped.values() for i in items)
+    return bundle.model_copy(
+        update={
+            "memories": shown,
+            "knowledge": knowledge,
+            "history": [],
+            "graph_facts": [],
+            "summaries": [],
+            "held": _found(bundle, shown, knowledge),
+            "evidence": bundle.evidence.model_copy(
+                update={"unused": [*bundle.evidence.unused, *_unused(left_memories)][:UNUSED_MAX]}
+            ),
+            "token_estimate": max(0, bundle.token_estimate - saved),
+            "diagnostics": {
+                **bundle.diagnostics,
+                NOTE: {
+                    "carried": RELATED,
+                    "left": {name: len(items) for name, items in dropped.items() if items},
+                },
+            },
+        }
+    )
+
+
+def _found(
+    bundle: ContextBundle, shown: Sequence[ContextItem], knowledge: Sequence[ContextItem]
+) -> HeldView | None:
+    """What ``bundle`` found for the request (``HeldView``), of which ``shown`` and
+    ``knowledge`` are carried; None when it found nothing."""
+    if not bundle.memories and not bundle.knowledge:
+        return None
+    found = [*bundle.memories, *bundle.history]
+    days = sorted(day for m in found if (day := str(m.attributes.get("observed_at") or "")[:10]))
+    speakers = {
+        who
+        for m in found
+        if (who := speaker_of(m.attributes.get("subject"), m.attributes.get("owner_principal")))
+    }
+    return HeldView(
+        found=len(bundle.memories),
+        shown=len(shown),
+        speakers=sorted(speakers),
+        first_said=days[0] if days else None,
+        last_said=days[-1] if days else None,
+        passages_found=len(bundle.knowledge),
+        passages_shown=len(knowledge),
+        documents=len({k.document_id for k in bundle.knowledge if k.document_id}),
+    )
+
+
+def _unused(memories: Sequence[ContextItem]) -> list[UnusedEvidence]:
+    """``memories`` as evidence an answer is still checked against: none a model restated
+    unverified."""
+    return [
+        UnusedEvidence(item_id=m.item_id, kind="memory", text=m.text)
+        for m in memories
+        if not unverified_representation(m.attributes)
+    ]
 
 
 def said_once(bundle: ContextBundle) -> ContextBundle:

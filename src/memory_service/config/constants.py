@@ -992,6 +992,17 @@ class ContextSettings(BaseModel):
     knowledge_max: int = 12
     graph_facts_max: int = 12
     summaries_max: int = 4
+    #: What a context of the most related few carries (``recall: "related"``,
+    #: ``demand.related``). Chosen by replay, no model (LoCoMo conversations 0-1, the 231
+    #: questions with gold turns, the store without a model; ranked: 105 a question): every
+    #: gold turn attached for 61% at 3 memories, 77% at 10, 83% at 20, 85% at 30, and with
+    #: each shown turn's neighbours 70 / 82 / 86 / 87%; every gold turn within one search of
+    #: the question 96%. Ten is where a larger head stops paying for itself - a third of the
+    #: characters of thirty for 5 points less - and what it misses is mostly an answer spread
+    #: over many turns, which a search finds.
+    related_memories: int = 10
+    #: A passage is about ten turns long: three cost about what the ten memories cost.
+    related_passages: int = 3
     #: How long served-memory ids may sit in the builder's buffer before one bulk bump, and
     #: how many ids force an early flush.
     #:

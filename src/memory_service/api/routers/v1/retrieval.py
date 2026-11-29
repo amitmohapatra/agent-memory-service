@@ -16,6 +16,7 @@ from memory_service.domain.audit import ReadKind
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.enums import QueryType, WindowFormat
 from memory_service.domain.instants import UTC_RULE, UtcDateTime
+from memory_service.modules.context.demand import Recall
 from memory_service.modules.context.sections import ToolsRequest
 from memory_service.modules.retrieval.engine import PointInTime
 from memory_service.modules.retrieval.search import DEFAULT_KINDS, SearchItem, SearchKind
@@ -193,15 +194,19 @@ class ContextRequest(BaseModel):
         "own history (a LangGraph checkpointer, an OpenAI session). The thread's summary "
         "comes either way",
     )
-    recall: bool = Field(
+    recall: Recall = Field(
         default=True,
-        description="carry what retrieval ranks for the query (memories, earlier values, "
-        "graph facts, document passages and summaries, earlier conversations' answers); "
-        "false when the agent searches memory itself, on demand: the context then carries "
-        "what stands for every request - the profile with the rules and preferences that "
-        "apply, the conversation, the learned skills and the tool hints - and "
-        "evidence_status still says whether memory holds something for the query "
-        "(INSUFFICIENT: nothing to search for)",
+        description="what the context carries of what retrieval ranks for the query (memories, "
+        "earlier values, graph facts, document passages and summaries, earlier conversations' "
+        "answers). true: all of it. false: none, when the agent searches memory itself, on "
+        "demand: the context then carries what stands for every request - the profile with the "
+        "rules and preferences that apply, the conversation, the learned skills and the tool "
+        "hints - and evidence_status still says whether memory holds something for the query "
+        "(INSUFFICIENT: nothing to search for). related: the most related few - the "
+        "best-ranked memories, each turn with the turns around it, and the best document "
+        "passages - and what memory found beside them (held: how many memories, who said "
+        "them and when, how many are shown), for an agent that answers from the few and "
+        "searches for the rest",
     )
     window_format: WindowFormat = Field(
         default=WindowFormat.RENDERED,

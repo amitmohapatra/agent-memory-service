@@ -91,13 +91,14 @@ class RetrievalResult:
 
 
 def is_derived(candidate: Candidate) -> bool:
-    """Includes pre-migration index records without the explicit derived flag."""
+    """A memory derived from memories: it says so (``derived``), or rests on memories. Its type
+    decides only for an index record written before the flag existed: a model's reading of
+    one message typed a belief is a reading of that message, not a derivation."""
+    payload = candidate.payload
     return candidate.kind == "memory" and (
-        bool(candidate.payload.get("derived"))
-        or candidate.payload.get("memory_type") in {"BELIEF", "ENTITY_SUMMARY"}
-        or any(
-            ref.get("source_type") == "memory" for ref in candidate.payload.get("source_refs", [])
-        )
+        bool(payload.get("derived"))
+        or any(ref.get("source_type") == "memory" for ref in payload.get("source_refs", []))
+        or ("derived" not in payload and payload.get("memory_type") in {"BELIEF", "ENTITY_SUMMARY"})
     )
 
 

@@ -1325,9 +1325,130 @@
         "title": "ContextFact",
         "type": "object"
       },
+      "ContextHeld": {
+        "additionalProperties": false,
+        "description": "recall=related: what memory found for the query beside what the context shows.",
+        "properties": {
+          "documents": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the documents they come from",
+            "title": "Documents"
+          },
+          "first_said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the first day a memory found was said (YYYY-MM-DD)",
+            "title": "First Said"
+          },
+          "found": {
+            "description": "the memories ranked for the query",
+            "title": "Found",
+            "type": "integer"
+          },
+          "last_said": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the last day a memory found was said (YYYY-MM-DD)",
+            "title": "Last Said"
+          },
+          "passages_found": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "document passages ranked",
+            "title": "Passages Found"
+          },
+          "passages_shown": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "of those, the ones shown",
+            "title": "Passages Shown"
+          },
+          "shown": {
+            "description": "of those, the ones the context carries (the most related)",
+            "title": "Shown",
+            "type": "integer"
+          },
+          "speakers": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "who said the memories found, by the id said_by takes",
+            "title": "Speakers"
+          }
+        },
+        "required": [
+          "found",
+          "shown"
+        ],
+        "title": "ContextHeld",
+        "type": "object"
+      },
       "ContextMemory": {
         "additionalProperties": false,
         "properties": {
+          "after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "recall=related: the reply to this turn, as 'speaker: text' (absent when the context shows that turn itself)",
+            "title": "After"
+          },
+          "before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "recall=related: the turn this one replied to, as 'speaker: text' (absent when the context shows that turn itself)",
+            "title": "Before"
+          },
           "dates": {
             "anyOf": [
               {
@@ -1579,9 +1700,13 @@
           },
           "recall": {
             "default": true,
-            "description": "carry what retrieval ranks for the query (memories, earlier values, graph facts, document passages and summaries, earlier conversations' answers); false when the agent searches memory itself, on demand: the context then carries what stands for every request - the profile with the rules and preferences that apply, the conversation, the learned skills and the tool hints - and evidence_status still says whether memory holds something for the query (INSUFFICIENT: nothing to search for)",
-            "title": "Recall",
-            "type": "boolean"
+            "description": "what the context carries of what retrieval ranks for the query (memories, earlier values, graph facts, document passages and summaries, earlier conversations' answers). true: all of it. false: none, when the agent searches memory itself, on demand: the context then carries what stands for every request - the profile with the rules and preferences that apply, the conversation, the learned skills and the tool hints - and evidence_status still says whether memory holds something for the query (INSUFFICIENT: nothing to search for). related: the most related few - the best-ranked memories, each turn with the turns around it, and the best document passages - and what memory found beside them (held: how many memories, who said them and when, how many are shown), for an agent that answers from the few and searches for the rest",
+            "enum": [
+              true,
+              false,
+              "related"
+            ],
+            "title": "Recall"
           },
           "scope": {
             "$ref": "#/components/schemas/ScopeBody",
@@ -1706,6 +1831,17 @@
             ],
             "description": "Knowledge-graph facts that bear on it.",
             "title": "Graph Facts"
+          },
+          "held": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextHeld"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "recall=related: what memory found for the query beside what is shown"
           },
           "history": {
             "anyOf": [
@@ -6950,6 +7086,18 @@
             "description": "The document it comes from, for a chunk or a summary.",
             "title": "Document Id"
           },
+          "here": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "for a message: true when it is from the conversation the search is made from, false when from another; absent when the search names no conversation",
+            "title": "Here"
+          },
           "id": {
             "description": "The item's id (mem_..., chk_..., a summary or a message id): what to cite and to fetch.",
             "title": "Id",
@@ -6992,6 +7140,18 @@
             ],
             "description": "The 1-based page of the document it is on, when the document has pages.",
             "title": "Page"
+          },
+          "said_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "for a message: when it was said, to the second, with its zone (RFC 3339)",
+            "title": "Said At"
           },
           "speaker": {
             "anyOf": [

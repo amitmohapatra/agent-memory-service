@@ -228,6 +228,37 @@ class ContextMemory(BaseModel):
         default=None, description="relative dates in the text, resolved"
     )
     sources: list[str] | None = Field(default=None, description="the messages or documents")
+    before: str | None = Field(
+        default=None,
+        description="recall=related: the turn this one replied to, as 'speaker: text' (absent "
+        "when the context shows that turn itself)",
+    )
+    after: str | None = Field(
+        default=None,
+        description="recall=related: the reply to this turn, as 'speaker: text' (absent when "
+        "the context shows that turn itself)",
+    )
+
+
+class ContextHeld(BaseModel):
+    """recall=related: what memory found for the query beside what the context shows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    found: int = Field(description="the memories ranked for the query")
+    shown: int = Field(description="of those, the ones the context carries (the most related)")
+    speakers: list[str] | None = Field(
+        default=None, description="who said the memories found, by the id said_by takes"
+    )
+    first_said: str | None = Field(
+        default=None, description="the first day a memory found was said (YYYY-MM-DD)"
+    )
+    last_said: str | None = Field(
+        default=None, description="the last day a memory found was said (YYYY-MM-DD)"
+    )
+    passages_found: int | None = Field(default=None, description="document passages ranked")
+    passages_shown: int | None = Field(default=None, description="of those, the ones shown")
+    documents: int | None = Field(default=None, description="the documents they come from")
 
 
 class ContextPassage(BaseModel):
@@ -455,5 +486,9 @@ class ContextResponse(BaseModel):
         "worked out on Monday?'): what the assistant answered in this user's earlier "
         "conversations of this workspace that best matches it, best first, quoted as said "
         "then. Never another user's, never a deleted conversation's.",
+    )
+    held: ContextHeld | None = Field(
+        default=None,
+        description="recall=related: what memory found for the query beside what is shown",
     )
     diagnostics: dict[str, Any] | None = Field(default=None, description="only with debug")
