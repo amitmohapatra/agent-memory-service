@@ -4,6 +4,7 @@ them are skipped with a clear reason (never silently passed)."""
 from __future__ import annotations
 
 import os
+import zlib
 from collections.abc import Iterator
 
 import pytest
@@ -41,6 +42,31 @@ from memory_service.config.settings import (  # noqa: E402
     Settings,
     reset_settings_cache,
 )
+
+
+def shard_of(node_id: str, shards: int) -> int:
+    """A test's shard: a stable hash of its file, so a file's tests stay together, in order,
+    sharing its module's fixtures as in one run."""
+    return zlib.crc32(node_id.partition("::")[0].encode()) % shards + 1
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """``TEST_SHARD=i/n`` runs the i-th of n shards of what the command line selects, so CI
+    can split a suite across jobs: every test is in exactly one shard
+    (``scripts/check_shards.py``)."""
+    chosen = os.environ.get("TEST_SHARD", "").strip()
+    if not chosen:
+        return
+    index, _, total = chosen.partition("/")
+    which, shards = int(index), int(total)
+    if not 1 <= which <= shards:
+        raise pytest.UsageError(f"TEST_SHARD={chosen}: i/n with 1 <= i <= n")
+    kept, dropped = [], []
+    for item in items:
+        (kept if shard_of(item.nodeid, shards) == which else dropped).append(item)
+    if dropped:
+        config.hook.pytest_deselected(items=dropped)
+        items[:] = kept
 
 
 def live_llm_settings() -> LLMSettings:

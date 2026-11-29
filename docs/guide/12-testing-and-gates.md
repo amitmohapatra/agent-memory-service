@@ -41,27 +41,22 @@ with a stand-in is labelled `representative: false`.
 
 ## What CI runs
 
-`.github/workflows/ci.yml`, on every push to `main` and every pull request, one job on
-`ubuntu-latest` with PostgreSQL 16, Redis 7 and Qdrant 1.18.2 as service containers:
+`.github/workflows/ci.yml`, on every push to `main` and every pull request, on Python 3.12 and
+3.13: jobs side by side on `ubuntu-latest`, each with PostgreSQL 16, Redis 7 and Qdrant 1.18.2
+as service containers and the fake GCS server, each starting from the checkout, `make vendor`
+(the gateway client is a path dependency) and `uv sync --dev`:
 
 ```mermaid
-flowchart TB
-  A["checkout + bifrost-sdk checkout<br/>make vendor (the gateway client is a path dependency)"] --> B["uv sync --dev"]
-  B --> C["ruff check · ruff format --check · pyright"]
-  C --> D["pytest tests/unit sdk/python/tests<br/>-m 'not docker and not models'"]
-  D --> E["pytest tests/contract<br/>(dedicated Redis db and the Qdrant service)"]
-  E --> F["alembic upgrade head → downgrade base → upgrade head"]
-  F --> G["pytest tests/integration"]
-  G --> H["pytest tests/security"]
-  H --> I["pytest tests/e2e · tests/agent"]
-  I --> J["pytest tests/eval -m 'not models'"]
-  J --> K["pytest tests/failure"]
-  K --> L["export OpenAPI and diff against docs/openapi.json"]
-  L --> M["make docs-check: links and snippets in every Markdown file"]
-  M --> N["make examples: every example, offline, in-process"]
+flowchart LR
+  S["checkout · make vendor · uv sync"] --> A & B & C & D
+  A["checks and unit<br/>ruff · pyright · integration shards partition the suite ·<br/>OpenAPI diff · docs-check · dist-check ·<br/>pytest tests/unit sdk/python/tests · make examples"]
+  B["contract, e2e, security, failure<br/>(the contract on a dedicated Redis db and the Qdrant service) ·<br/>alembic upgrade head → downgrade base → upgrade head"]
+  C["agent and eval<br/>pytest tests/agent · tests/eval -m 'not models'"]
+  D["integration 1, 2, 3<br/>pytest tests/integration, TEST_SHARD=i/3<br/>(a stable hash of each test's file)"]
+  A & B & C & D --> Q["quality (version): every job of that Python passed"]
 ```
 
-Every step must pass. The migration round trip catches a downgrade that does not undo its
+Every step must pass; `quality (3.12)` and `quality (3.13)` are the checks to merge on. The migration round trip catches a downgrade that does not undo its
 upgrade; the OpenAPI diff fails the build when the checked-in contract no longer matches the
 code (`make openapi` regenerates it).
 
