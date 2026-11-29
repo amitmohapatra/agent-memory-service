@@ -1594,8 +1594,8 @@ class ContextBuilder:
         if report.required_groups and report.status is not EvidenceStatus.INSUFFICIENT:
             # groups required only by lower-ranked seeds that were left out (with their
             # companions) no longer apply to what is in the bundle; the best-ranked seed's
-            # still do when its unit did not fit: what the bundle carries does not answer what
-            # that passage answers, so they are missing and the bundle is INCOMPLETE
+            # still do when its unit did not fit: each is missing only when its companion is
+            # not carried, and the seed left out is what makes the bundle INCOMPLETE
             seeds_in = {
                 str(c.payload.get("node_id"))
                 for c in result.candidates
