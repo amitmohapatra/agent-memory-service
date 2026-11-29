@@ -124,7 +124,8 @@ def test_the_prompt_starts_from_the_pinned_sections() -> None:
         procedures=pinned.procedures,
         tools=pinned.tools,
     ).render()
-    order = ["## Profile", "## Conversation summary", "## Learned skills", "## Tools", "## Recent"]
+    # the thread's turns come after the summary and before the skills and tools
+    order = ["## Profile", "## Conversation summary", "## Recent", "## Learned skills", "## Tools"]
     positions = [rendered.index(heading) for heading in order]
     assert positions == sorted(positions)
     assert "- order-paper: erp-get_stock -> erp-create_po (worked 90% of 10 runs)" in rendered
