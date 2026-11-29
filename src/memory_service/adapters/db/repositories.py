@@ -10,6 +10,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from memory_service.adapters.db.orm import (
     AgentRunRow,
@@ -608,7 +609,7 @@ class SqlMessageRepository:
         )
         if not recent:
             return []
-        stmt = (
+        newest = (
             select(MessageRow)
             .where(
                 MessageRow.tenant_id == tenant_id,
@@ -616,16 +617,30 @@ class SqlMessageRepository:
                 MessageRow.deleted_at.is_(None),
                 MessageRow.kind == MessageKind.VISIBLE.value,
                 MessageRow.content.is_not(None),
-                # only what can match: the database filters, the caller ranks what is left
-                or_(*(MessageRow.content.ilike(f"%{_like(w)}%", escape="\\") for w in words)),
             )
             .order_by(MessageRow.occurred_at.desc(), MessageRow.message_id)
-            .limit(limit)
         )
         if since is not None:
-            stmt = stmt.where(MessageRow.occurred_at >= since)
+            newest = newest.where(MessageRow.occurred_at >= since)
         if until is not None:
-            stmt = stmt.where(MessageRow.occurred_at <= until)
+            newest = newest.where(MessageRow.occurred_at <= until)
+        # Sorted first (the sort reads no text), then matched in that order until ``limit``
+        # match: the words are compared with the messages the answer needs, not with every
+        # message of those threads. OFFSET 0 keeps the sorted read a subquery of its own, and
+        # the outer ORDER BY is its order, so no second sort waits for every match. The
+        # content is lowered once per message, not once per word: in a multibyte database
+        # ILIKE is lower() on both sides and LIKE, so what matches is the same.
+        row = aliased(MessageRow, newest.offset(0).subquery())
+        lowered = func.lower(row.content)
+        stmt = (
+            select(row)
+            .where(
+                # only what can match: the database filters, the caller ranks what is left
+                or_(*(lowered.like(func.lower(f"%{_like(w)}%"), escape="\\") for w in words))
+            )
+            .order_by(row.occurred_at.desc(), row.message_id)
+            .limit(limit)
+        )
         return [_row_to_message(r) for r in (await self.s.execute(stmt)).scalars()]
 
     async def find_by_source(

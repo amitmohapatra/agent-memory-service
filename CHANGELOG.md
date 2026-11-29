@@ -7,6 +7,17 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Fixed (service): the earlier-chat read no longer grows with the length of a user's chats
+
+- **The words of a question are compared with the newest messages until enough match**,
+  not with every message of the user's hundred newest chats before they are sorted: the
+  read behind the context's "Earlier conversations" (ADR 0044) and a `memory_search` that
+  reads messages. Each message's text is lowered once, not once per word, and the section
+  reads each message's words once. Same messages, same order, same context (compared byte
+  for byte on a seeded store of 200 chats). Measured on a user with 200 chats of 40 turns
+  of ~11,000 characters: the section went from 1.9-2.5 s to 0.85-1.05 s, and on turns of
+  ~2,800 characters from 0.34-0.60 s to 0.11-0.24 s.
+
 ### Changed (service): a person's preferences hold only what they stated (ADR 0053)
 
 - **With no model, a person's message is no rule, instruction or preference of theirs.**
