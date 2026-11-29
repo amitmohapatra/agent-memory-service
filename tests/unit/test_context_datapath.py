@@ -920,3 +920,23 @@ async def test_a_lower_passage_left_out_for_the_budget_keeps_the_context_complet
     assert bundle.evidence.status is EvidenceStatus.COMPLETE
     assert bundle.evidence.required_groups == ["ga"]
     assert any("lower-ranked passage" in n for n in bundle.evidence.notes)
+
+
+async def test_the_best_passage_alone_left_out_is_incomplete_with_nothing_missing():
+    """The best-ranked seed's companion is carried on its own (it ranks above the seed) and the
+    seed alone does not fit: no companion is missing, yet what best answers the question is
+    not there. INCOMPLETE, with no missing group (a missing group names a companion that is
+    not in the bundle), and the note names the best-ranked passage."""
+    builder = _builder(memories=0)
+    result = _two_seeds(best_companion=10, lower_companion=10)
+    seed = next(c for c in result.candidates if c.payload["node_id"] == "a")
+    seed.text = " ".join(["revenue"] * 400)
+    companion = next(c for c in result.candidates if c.payload["node_id"] == "ta")
+    companion.score = 0.95
+    result.candidates.sort(key=lambda c: -c.score)
+    budget = _budget_for(builder, result, "ta", "b", "tb")
+    bundle = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
+    assert {k.item_id for k in bundle.knowledge} == {"chk_ta", "chk_b", "chk_tb"}
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    assert bundle.evidence.missing_groups == []
+    assert any("best-ranked passage" in n for n in bundle.evidence.notes)

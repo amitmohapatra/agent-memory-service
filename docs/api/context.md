@@ -29,8 +29,10 @@ sequenceDiagram
 The evidence status is the part people skip and then wish they had not. `evidence_status` is
 `COMPLETE`, `INCOMPLETE` or `INSUFFICIENT`: the service is telling you whether it found what an
 answer to *this* question needs, and `format="full"` adds `missing_evidence`, the companion
-passages that are not there. The status is about long-term memory — memories, documents,
-graph facts — and never about the conversation: the rendered heading says so
+passages that are not there. `INCOMPLETE` can come with no missing companion: the passage that
+best answers the question did not fit the token budget itself, and the evidence notes say so.
+The status is about long-term memory — memories, documents, graph facts — and never about the
+conversation: the rendered heading says so
 (`## Evidence status (long-term memory)`), and a follow-up the conversation answers ("where did
 you get that?") is answered from the conversation whatever the status. Nothing raises on
 `INSUFFICIENT` — there is no `require_evidence` flag — so check it yourself and, unless the
@@ -77,7 +79,7 @@ has no `rendered`: that would be the same content twice.
 ```json
 {
   "bundle_id": "ee0d62d9ae",
-  "evidence_status": "COMPLETE",
+  "evidence_status": "INCOMPLETE",
   "token_estimate": 277,
   "missing_evidence": ["PAGE11"],
   "conversation": {"thread_id": "thread-po", "messages": [{"id": "msg_…", "role": "USER", "text": "…"}]},

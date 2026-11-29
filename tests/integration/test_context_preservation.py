@@ -221,16 +221,19 @@ async def test_a_context_that_leaves_out_the_best_passage_for_the_budget_is_not_
     cross-reference (pages 1, 20, 14). At 200 tokens that unit does not fit and a lower
     passage that needs only the definition does: the context must not report COMPLETE, as
     if memory covered the question, while the passage that answers it is left out; it is
-    INCOMPLETE with the best passage's groups missing."""
+    INCOMPLETE, with the companion the bundle lacks missing."""
     await _ingest(container, uow_factory)
     bundle = await container.services["context_builder"].build(U1, Q, token_budget=200)
     assert bundle.token_estimate <= 200
     assert 11 not in {k.page for k in bundle.knowledge}
     assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
-    # each group stood for the best passage with a companion: with the passage left out, all
-    # three are missing, whatever companion a lower passage brought with it
-    missing = " ".join(bundle.evidence.missing_groups)
-    assert all(g in missing for g in ("cross_reference:Section 8", "defined_by:", "footnote:3"))
+    # a missing group names a companion that is not in the bundle: the cross-reference only
+    # the best passage needed (page 14); the definition and the footnote (pages 1 and 20) came
+    # with the lower passage and are carried
+    pages = {k.page for k in bundle.knowledge}
+    assert {1, 20} <= pages and 14 not in pages
+    missing = bundle.evidence.missing_groups
+    assert [g.split(":")[0] for g in missing] == ["cross_reference"]
     assert any("best-ranked passage" in note for note in bundle.evidence.notes)
 
 

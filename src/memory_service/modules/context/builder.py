@@ -1614,8 +1614,8 @@ class ContextBuilder:
                         *report.notes,
                         *(
                             [
-                                "the best-ranked passage left out: its companion evidence did "
-                                "not fit the token budget"
+                                "the best-ranked passage that needs companion evidence was "
+                                "left out: it did not fit the token budget with that evidence"
                             ]
                             if top_seed_skipped
                             else []
@@ -1638,14 +1638,13 @@ class ContextBuilder:
                     strict=False,
                 )
             )
-            # a group of the best-ranked seed left out is missing whatever else is carried:
-            # it stood for that passage with its companion, and the passage is not there
+            # a missing group names a companion that is not in the bundle; the best-ranked
+            # seed left out makes the bundle INCOMPLETE even when every companion is carried
+            # (its companion packed on its own, the passage alone did not fit)
             dropped = [
-                g
-                for g, ids in targets_by_group.items()
-                if (ids and not (set(ids) & included_nodes)) or g in top_seed_skipped
+                g for g, ids in targets_by_group.items() if ids and not (set(ids) & included_nodes)
             ]
-            if dropped:
+            if dropped or top_seed_skipped:
                 missing = sorted(set(report.missing_groups) | set(dropped))
                 report = report.model_copy(
                     update={
@@ -1654,7 +1653,10 @@ class ContextBuilder:
                         "satisfied_groups": [
                             g for g in report.satisfied_groups if g not in missing
                         ],
-                        "notes": [*report.notes, "companion evidence exceeded the token budget"],
+                        "notes": [
+                            *report.notes,
+                            *(["companion evidence exceeded the token budget"] if dropped else []),
+                        ],
                     }
                 )
         report = self._related_evidence(report, memories, knowledge)
