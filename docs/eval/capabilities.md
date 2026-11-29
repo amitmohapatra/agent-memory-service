@@ -438,6 +438,36 @@ Most failures have the same few causes:
 - **Forgetting.** In a same session, the context keeps the removal and drops the replacement. For example, it carries "GEN-T1 has been removed" but not `UPS-4`.
 - **Scale is 0 on every surface.** The monthly records are multi-line, and extraction stores single-line memories rather than the records, so no period label (evidence) comes back. Writing the scale tenant made about 70,000 memories out of 8,938 turns. Graph enrichment then drains at about 30 jobs per minute per tenant and was still hours behind when the questions started. That backlog sits on the shared worker's `graph` queue. The eval records it and does not wait it out.
 
+### No model: before and after recall-only (ADR 0055, 2026-11-29)
+
+With no model a person's message is kept as said and nothing is read from it (ADR 0055); the
+word patterns had read attributes and descriptions of the person out of it. One `nollm` run
+on each side, same harness and host: English, every capability but scale, the context in a
+new session (1,060 phrasings), a hashed encoder in both arms (the frozen encoders were not on
+the host) and the lexical NLI stand-in - so read the differences, not the levels, and none of
+it was tuned.
+
+| Capability | before (`1cce2db`) | after (recall-only) | change |
+|---|---|---|---|
+| single_fact_recall | 0.92 | 0.92 | 0.00 |
+| multi_hop | 0.72 | 0.70 | -0.02 |
+| temporal_recency | 0.11 | 0.12 | +0.01 |
+| update_contradiction | 0.24 | 0.14 | **-0.10** |
+| abstention | 0.58 | 0.58 | 0.00 |
+| forgetting_decay | 0.01 | 0.01 | 0.00 |
+| procedural_skill | 0.67 | 0.67 | 0.00 |
+| test_time_learning | 0.85 | 0.85 | 0.00 |
+| implicit_personalization | 0.94 | 0.81 | **-0.13** |
+| explicit_personalization | 0.65 | 0.65 | 0.00 |
+| macro | 0.570 | 0.545 | -0.024 |
+
+Implicit personalization most likely drops because a trait the patterns read from a person's message (a
+role, a setup) was a line of the profile the context led with; now only the message itself
+can reach the request. Update and contradiction most likely drop because a value the patterns read was
+replaced by the next one, so the context served only the newer; now both messages are kept as
+said, dated, and the older one is no longer marked as replaced. Explicit personalization does
+not move: since ADR 0053 no rule or preference was read without a model.
+
 ## Known gaps
 
 These are what the baseline measured, recorded for the blocks that will close them. Each

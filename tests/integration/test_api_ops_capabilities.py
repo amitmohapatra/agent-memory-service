@@ -70,3 +70,17 @@ def test_a_service_with_no_model_says_its_memory_is_recall_only(
         assert body["providers"]["llm"] == "disabled" and noted, body["degraded"]
     else:
         assert body["providers"]["llm"] != "disabled" and not noted, body["degraded"]
+
+
+def test_a_service_whose_only_model_an_agent_may_bring_says_it_is_recall_only_until_then(
+    make_settings, make_overrides
+) -> None:
+    """The product's default: no endpoint of its own, and an agent or its tenant may register
+    one. Until one does, nothing reads a message, and the service said nothing of it."""
+    settings = make_settings(models={"llm": {"accept_agent_endpoints": True}})
+    with TestClient(
+        create_app(settings, overrides=make_overrides()), raise_server_exceptions=False
+    ) as client:
+        body = client.get("/version", headers=HEADERS).json()
+    noted = [n for n in body["degraded"] if n.startswith("memory: recall-only")]
+    assert noted and "registers a model endpoint" in noted[0], body["degraded"]

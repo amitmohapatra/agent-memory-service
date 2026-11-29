@@ -84,7 +84,9 @@ profile of the person built from their messages, nothing they paste can overwrit
 are, and no value of theirs can go stale in a profile line: a correction is found beside what
 it corrects, each dated. A memory stated through this API (`remember`) is kept as stated,
 with or without a model. `/version` says when the service is recall-only (its `degraded`
-lists "memory: recall-only - ..."), and the API logs `memory.recall_only` when it starts.
+lists "memory: recall-only - ...", or "memory: recall-only until an agent or its tenant
+registers a model endpoint ..." when the service has no endpoint of its own but agents may
+bring one), and the API logs `memory.recall_only` when it starts.
 
 With a model allowed for the tenant (`contextual_extraction`, on by default once an endpoint
 resolves: [tenancy.md](tenancy.md)) the model reads a person's own message **first**, and

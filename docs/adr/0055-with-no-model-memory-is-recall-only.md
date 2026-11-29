@@ -32,7 +32,9 @@ A pattern reads words, not whose they are, nor which value still holds.
   which the patterns still read (their readings of a person are source facts, ADR 0047).
 - **The mode is said where an operator looks**, with no new setting: `/version`'s `degraded`
   names it ("memory: recall-only - ...") when no model call can go anywhere (no service
-  endpoint and no agent may register one), and the API logs `memory.recall_only` at startup.
+  endpoint and no agent may register one), and "recall-only until an agent or its tenant
+  registers a model endpoint" when the service has none of its own but agents may bring one
+  (the default); the API logs `memory.recall_only` at startup with the same words.
   A tenant whose policy leaves out `contextual_extraction` is recall-only too; its policy
   (`GET /v1/model-key/policy`) says so. The harness's `doctor` repeats the line.
 - **The extractor's turn-marking is deleted**: the turn `extract` built for a person's

@@ -280,7 +280,8 @@ Production needs a model for memory. Leave `LLM_BASE_URL` unset and set
 `LLM_BASE_URL` unset, an agent that registers an endpoint still gets one): memory is then
 **recall-only** (ADR 0055). Every gate in chapter 12 runs this way, and the `/v1/context`
 latency figures in chapter 4 are with the model off. `/version` lists "memory: recall-only"
-in `degraded`, and the API logs `memory.recall_only` at startup.
+in `degraded`, and the API logs `memory.recall_only` at startup; with only `LLM_BASE_URL`
+unset, both say "recall-only until an agent or its tenant registers a model endpoint".
 
 | Without a model | Still there |
 |---|---|

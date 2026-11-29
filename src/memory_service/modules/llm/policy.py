@@ -37,13 +37,23 @@ RECALL_ONLY = (
     "retrieved, and nothing is read from it (no rule, preference or profile of the person); "
     "production needs a model"
 )
+#: The product's default: no endpoint of its own, and an agent or its tenant may bring one.
+RECALL_ONLY_UNTIL_REGISTERED = (
+    "memory: recall-only until an agent or its tenant registers a model endpoint (PUT "
+    "/v1/agents/model-key, PUT /v1/model-key) - the service has none of its own, so until then "
+    "each message is kept as said and retrieved, and nothing is read from it; production "
+    "needs a model"
+)
 
 
-def recall_only(llm: LLMSettings) -> bool:
-    """Whether no model call can go anywhere: no service endpoint and no agent may register
-    one. A tenant whose policy leaves out ``contextual_extraction`` is recall-only too, and
-    its policy (``GET /v1/model-key/policy``) says so."""
-    return llm.endpoint is None and not llm.accept_agent_endpoints
+def recall_only(llm: LLMSettings) -> str | None:
+    """What the service says of its memory when it has no model endpoint of its own (None
+    when it has one): recall-only, or recall-only until an agent or tenant registers one. A
+    tenant whose policy leaves out ``contextual_extraction`` is recall-only too, and its
+    policy (``GET /v1/model-key/policy``) says so."""
+    if llm.endpoint is not None:
+        return None
+    return RECALL_ONLY_UNTIL_REGISTERED if llm.accept_agent_endpoints else RECALL_ONLY
 
 
 DEFAULT_ACCESS = ModelAccess(

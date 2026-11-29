@@ -10,7 +10,7 @@ from pydantic import BaseModel, Field
 from memory_service.__about__ import __version__
 from memory_service.application.container import Container
 from memory_service.config import constants
-from memory_service.modules.llm.policy import RECALL_ONLY, recall_only
+from memory_service.modules.llm.policy import recall_only
 from memory_service.observability.metrics import render_metrics
 
 router = APIRouter(tags=["operations"])
@@ -229,6 +229,6 @@ def _degraded(c: Any) -> list[str]:
         notes.append(f"document_parser: configured {wanted_parser!r}, running {active_parser!r}")
     if c.nli is not None and getattr(c.nli, "representative", True) is False:
         notes.append("nli: running a non-representative stand-in; grounding verdicts are weak")
-    if recall_only(c.settings.llm):
-        notes.append(RECALL_ONLY)
+    if mode := recall_only(c.settings.llm):
+        notes.append(mode)
     return notes
