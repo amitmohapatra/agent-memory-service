@@ -118,13 +118,15 @@ async def test_sdk_graph_temporal(app, client) -> None:
     memory = sdk_client(app)
     ctx = memory.bind(tenant_id="acme", user_id="u1", **_scope())
     await ctx.history.add([("USER", "kick-off")])
-    await ctx.history.add([("USER", "I work at ACME Corp.")])
+    # recorded as events: the rules read the triples the graph holds (with no model a
+    # person's own message is kept as said, nothing read from it: ADR 0055)
+    await ctx.history.add([("EVENT", "I work at ACME Corp.")])
     graph = ctx.advanced.graph
     [acme] = [e for e in await graph.entities("ACME Corp") if e.canonical_name == "acme corp"]
     answer = await graph.entity(acme.entity_id, depth=1)
     fact = next(f for f in answer.relations if f.predicate == "works_at")
     assert fact.object.lower() == "acme corp" and fact.memory_id
-    await ctx.history.add([("USER", "I work at Globex now.")])
+    await ctx.history.add([("EVENT", "I work at Globex now.")])
     [globex] = [e for e in await graph.entities("Globex") if e.canonical_name == "globex"]
     current = [
         f

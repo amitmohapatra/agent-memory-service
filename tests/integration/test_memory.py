@@ -50,60 +50,62 @@ async def _memories(uow_factory, ctx, container, **kw):
 
 
 async def test_observation_becomes_memories_and_is_recallable(container, uow_factory) -> None:
-    ack = await _observe(
-        container,
-        uow_factory,
-        U1,
-        "My name is Amit and my timezone is Europe/Berlin. I prefer concise answers with code.",
-    )
+    """With no model memory is recall-only (ADR 0055): the message is kept as it was said,
+    for its user wherever they ask, found by a search and by its id - and nothing is read
+    out of it (no name, timezone or preference of the person)."""
+    said = "My name is Amit and my timezone is Europe/Berlin. I prefer concise answers with code."
+    ack = await _observe(container, uow_factory, U1, said)
     assert ack.job_ids
     async with uow_factory() as uow:
         obs = await uow.observations.get("acme", ack.observation_id)
     assert obs is not None and obs.processed_at is not None
-    mems = await _memories(uow_factory, U1, container)
-    by_pred = {m.predicate: m for m in mems}
-    # with no model, how the person wants things done is not read into a preference: the
-    # sentence is kept as said (``ObservationPipeline._unread``)
-    assert {"name", "timezone"} <= set(by_pred) and "prefers" not in by_pred
-    assert any("I prefer concise answers with code." in m.content for m in mems)
-    tz = by_pred["timezone"]
-    assert tz.memory_type is MemoryType.USER and tz.lifetime is Lifetime.LONG_TERM
-    assert tz.visibility is Visibility.USER and tz.object == "europe/berlin"
-    assert tz.evidence and tz.evidence[0].source_type == "message"
-    assert tz.system_metadata["visibility_keys"] == ["user:acme/u1", "principal:acme/user:u1"]
+    [turn] = await _memories(uow_factory, U1, container)
+    assert turn.content == said and turn.system_metadata["category"] == "verbatim_turn"
+    assert turn.memory_type is MemoryType.OBSERVATION and turn.lifetime is Lifetime.LONG_TERM
+    assert turn.visibility is Visibility.USER
+    assert turn.evidence and turn.evidence[0].source_type == "message"
+    assert turn.system_metadata["visibility_keys"] == ["user:acme/u1", "principal:acme/user:u1"]
     # indexed: recall over the memories collection with a memory-only query
     engine = container.services["retrieval"]
     res = await engine.retrieve(U1, "what is my timezone?", kinds=("memory",))
     assert res.routed.query_type is QueryType.USER_MEMORY
-    assert res.candidates and res.candidates[0].kind == "memory"
-    assert any("Europe/Berlin" in c.text for c in res.candidates)
+    assert [c.record_id for c in res.candidates] == [turn.memory_id]
     from memory_service.modules.context.builder import candidate_to_item
 
-    # one statement, one document (ADR 0041): the reading may ride as a form of its turn
-    retrieved = next(
-        c for c in res.candidates if tz.memory_id in (c.record_id, *c.payload.get("duplicates", ()))
-    )
-    assert {e.source_id for e in candidate_to_item(retrieved).evidence} == {
-        e.source_id for e in tz.evidence
+    assert {e.source_id for e in candidate_to_item(res.candidates[0]).evidence} == {
+        e.source_id for e in turn.evidence
     }
     # exact identifier lookup by memory id, with visibility enforced
-    exact = await engine.retrieve(U1, f"show {tz.memory_id}")
-    assert exact.candidates[0].record_id == tz.memory_id  # the exact hit leads
-    assert candidate_to_item(exact.candidates[0]).evidence == tz.evidence
-    assert (await engine.retrieve(U2, f"show {tz.memory_id}")).candidates == []
+    exact = await engine.retrieve(U1, f"show {turn.memory_id}")
+    assert exact.candidates[0].record_id == turn.memory_id  # the exact hit leads
+    assert candidate_to_item(exact.candidates[0]).evidence == turn.evidence
+    assert (await engine.retrieve(U2, f"show {turn.memory_id}")).candidates == []
     # another user sees nothing of u1's user-level memories
     assert (await engine.retrieve(U2, "what is my timezone?", kinds=("memory",))).candidates == []
     assert await _memories(uow_factory, U2, container) == []
 
 
 async def test_reinforce_supersede_and_history(container, uow_factory) -> None:
-    await _observe(container, uow_factory, U1, "My timezone is Europe/Berlin.")
-    await _observe(container, uow_factory, U1, "my timezone is Europe/Berlin")  # same, reinforce
+    """Consolidation of what the patterns read, which with no model is an event's (a person's
+    message is kept as said, ADR 0055): the same value reinforces, a new one supersedes."""
+
+    await _observe(
+        container, uow_factory, U1, "My timezone is Europe/Berlin.", kind=ObservationKind.EVENT
+    )
+    await _observe(
+        container, uow_factory, U1, "my timezone is Europe/Berlin", kind=ObservationKind.EVENT
+    )  # same, reinforce
     mems = await _memories(uow_factory, U1, container)
     assert len(mems) == 1 and mems[0].reinforcement_count == 2
     first_id = mems[0].memory_id
     # new value for a single-valued slot -> supersede
-    await _observe(container, uow_factory, U1, "Actually, my timezone is now America/New_York.")
+    await _observe(
+        container,
+        uow_factory,
+        U1,
+        "Actually, my timezone is now America/New_York.",
+        kind=ObservationKind.EVENT,
+    )
     current = await _memories(uow_factory, U1, container)
     assert len(current) == 1 and current[0].object == "america/new_york"
     assert current[0].temporal.supersedes == first_id
@@ -128,12 +130,15 @@ async def test_reinforce_supersede_and_history(container, uow_factory) -> None:
 
 async def test_moving_supersedes_where_the_user_lived(container, uow_factory) -> None:
     """ "I moved to Austin" replaces "I live in Seattle": one current home, the old one kept as
-    history, and only the new one recalled."""
-    await _observe(container, uow_factory, U1, "I live in Seattle.")
+    history, and only the new one recalled (events of the user: what the patterns read)."""
+
+    await _observe(container, uow_factory, U1, "I live in Seattle.", kind=ObservationKind.EVENT)
     [seattle] = [
         m for m in await _memories(uow_factory, U1, container) if m.predicate == "lives_in"
     ]
-    await _observe(container, uow_factory, U1, "I moved to Austin last month.")
+    await _observe(
+        container, uow_factory, U1, "I moved to Austin last month.", kind=ObservationKind.EVENT
+    )
     homes = [m for m in await _memories(uow_factory, U1, container) if m.predicate == "lives_in"]
     assert [(m.object or "").lower() for m in homes] == ["austin"]
     assert homes[0].temporal.supersedes == seattle.memory_id
@@ -377,27 +382,43 @@ async def test_forget_and_expiry(container, uow_factory) -> None:
     assert await _memories(uow_factory, U1, container) == []
     assert (await engine.retrieve(U1, "favourite editor", kinds=("memory",))).candidates == []
     assert (await engine.retrieve(U1, f"show {fav.memory_id}")).candidates == []
-    # short-term memory expiry: backdate expires_at and run the periodic job
-    await _observe(container, uow_factory, U1, "Remind me to follow up with legal by Friday.")
-    task = next(
-        m for m in await _memories(uow_factory, U1, container) if m.memory_type is MemoryType.TASK
+    # short-term memory expiry: backdate expires_at and run the periodic job. A task an event
+    # records is in the graph, and leaves it when it lapses
+    await _observe(
+        container, uow_factory, U1, "Follow up with legal by Friday.", kind=ObservationKind.EVENT
     )
+    [recorded] = [
+        m for m in await _memories(uow_factory, U1, container) if m.memory_type is MemoryType.TASK
+    ]
     graph = container.services["graph"]
-    before_expiry = await graph.query(U1, entities=[task.subject], hops=1)
-    assert any(r.memory_id == task.memory_id for r in before_expiry.relations)
+    before_expiry = await graph.query(U1, entities=[recorded.subject], hops=1)
+    assert any(r.memory_id == recorded.memory_id for r in before_expiry.relations)
+    # the person's own reminder: the model reads the plan, and the message is kept as said
+    remind = "Remind me to follow up with legal by Friday."
+    reads(container, plans=[remind])
+    await _observe(container, uow_factory, U1, remind)
+    [task] = [
+        m
+        for m in await _memories(uow_factory, U1, container)
+        if m.memory_type is MemoryType.TASK and m.memory_id != recorded.memory_id
+    ]
     async with container.database.engine.begin() as conn:
         await conn.execute(
-            text("UPDATE memories SET expires_at = :t WHERE memory_id = :id"),
-            {"t": datetime.now(UTC) - timedelta(seconds=1), "id": task.memory_id},
+            text("UPDATE memories SET expires_at = :t WHERE memory_id IN (:a, :b)"),
+            {
+                "t": datetime.now(UTC) - timedelta(seconds=1),
+                "a": task.memory_id,
+                "b": recorded.memory_id,
+            },
         )
     await container.tasks.run_periodic("periodic.memory_expire")
     await container.tasks.drain()  # durable search and graph projection cleanup
-    after_expiry = await graph.query(U1, entities=[task.subject], hops=1)
-    assert not any(r.memory_id == task.memory_id for r in after_expiry.relations)
+    after_expiry = await graph.query(U1, entities=[recorded.subject], hops=1)
+    assert not any(r.memory_id == recorded.memory_id for r in after_expiry.relations)
     # the task lapsed; what the user said is still on record, as said and never as a task
     [said] = await _memories(uow_factory, U1, container)
     assert said.system_metadata["category"] == "verbatim_turn"
-    assert said.content == "Remind me to follow up with legal by Friday."
+    assert said.content == remind
     found = await engine.retrieve(U1, "follow up with legal", kinds=("memory",))
     assert [c.record_id for c in found.candidates] == [said.memory_id]
     history = await _memories(uow_factory, U1, container, include_superseded=True)

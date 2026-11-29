@@ -7,6 +7,25 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Changed (service): with no model, memory is recall-only (ADR 0055)
+
+- **A person's message with no model is kept as said and retrieved, and nothing is read from
+  it** - no e-mail, role, employer, timezone or description of the person either, on top of
+  the rules and preferences ADR 0053 stopped. No profile of the person is built from their
+  messages: a pasted bio's e-mail was the person's, "My sister lives in Paris" their setup,
+  and "my flight is on March 12" stayed a profile line after they corrected it. Production
+  needs a model; `/version`'s `degraded` and the startup log (`memory.recall_only`) say when
+  the service runs without one.
+- **The model path keeps the said order and the slot's one value.** A model's reading
+  replaces only what was said before it (an older value read later closed the newer one);
+  two of a user's conversations read side by side compare their readings (both values stayed
+  current); the turn a replaced reading was read from is marked an earlier value (its old
+  words answered as current).
+- **Forgetting a statement reopens what consolidation closed for it**, as it did what the
+  replacement path closed: a pasted e-mail had taken the person's own e-mail's slot.
+- **The clean-up reads every pattern reading of a statement**: an attribute too stays only
+  where the model reads it in the same words.
+
 ### Changed (service): a person's preferences hold only what they stated (ADR 0053)
 
 - **With no model, a person's message is no rule, instruction or preference of theirs.**

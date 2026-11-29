@@ -412,6 +412,12 @@ async def _extract(text: str, labeller: StatementLabeller | None = None):
     return [await native.classify(c, CTX) for c in await native.extract(_obs(text), CTX)]
 
 
+async def _said(text: str, labeller: StatementLabeller | None = None):
+    """The turn as said (``said``): with no model, all a person's message keeps (ADR 0055)."""
+    native = NativeMemoryIntelligence(MemoryIntelligenceSettings(), labeller=labeller)
+    return [await native.classify(c, CTX) for c in await native.said(_obs(text), CTX)]
+
+
 @pytest.mark.parametrize(
     "text",
     [CASE_8, "When I ask for a stock audit, always format the response as a markdown table."],
@@ -445,13 +451,12 @@ async def test_a_rule_in_another_language_is_kept_as_a_rule() -> None:
 
 
 async def test_every_candidate_carries_its_kind_and_the_turn_its_most_telling_one() -> None:
-    cands = await _extract(
-        "No, our system was updated. We now use the /shrinkage command to write off damage."
-    )
-    turn = next(c for c in cands if c.category == "verbatim_turn")
+    said = "No, our system was updated. We now use the /shrinkage command to write off damage."
+    cands = await _extract(said)
+    [turn] = await _said(said)
     assert turn.statement_kind is K.CORRECTION
     assert all(c.statement_kind is K.CORRECTION for c in cands)
-    [status] = await _extract("Forklift #4 has been repaired and is back on the floor.")
+    [status] = await _said("Forklift #4 has been repaired and is back on the floor.")
     assert status.statement_kind is K.STATUS
 
 
@@ -566,7 +571,7 @@ async def test_a_failing_head_keeps_the_lexicon_s_labels_and_the_message(exc: Ex
     assert [label.kind for label in labels] == [K.FACT, K.FACT]
     assert statement_labeller_fallback_total.labels(tier="nli")._value.get() == before + 1
     # and extraction stores the turn as if no head had been there
-    cands = await _extract(AMBIGUOUS_RULE, labeller)
+    cands = await _said(AMBIGUOUS_RULE, labeller)
     assert any(c.category == "verbatim_turn" for c in cands)
 
 

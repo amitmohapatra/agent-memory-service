@@ -81,7 +81,7 @@ async def test_a_verbatim_turn_is_indexed_with_the_turn_it_answers() -> None:
     prior = {"source_id": "msg_1", "speaker": "melanie", "text": "Did you go camping?"}
     memories = [
         build_memory(c.model_copy(update={"preceding_turn": prior}), ctx, now=NOW)
-        for c in [await native.classify(c, ctx) for c in await native.extract(obs, ctx)]
+        for c in [await native.classify(c, ctx) for c in await native.said(obs, ctx)]
     ]
     verbatim = [m for m in memories if m.system_metadata.get("category") == "verbatim_turn"]
     assert verbatim, [m.system_metadata.get("category") for m in memories]

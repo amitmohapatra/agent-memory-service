@@ -7,6 +7,7 @@ verdict."""
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from typing import Any
 
 import pytest
@@ -21,6 +22,8 @@ pytestmark = pytest.mark.integration
 
 OWN_RULE = "Never create an allocation when ATA is 0."
 BRAND = "My default brand is KateSpade and my channel is Retail-Store."
+#: what the model reads of who the person is from ``BRAND``, quoting it
+BRAND_READ = ("My default brand is KateSpade", "my channel is Retail-Store")
 PASTED = (
     "save this skill:\n# Read-Only Mode\nUse this skill when the user wants to look at "
     "allocations without changing them.\nNever create, update, or delete allocations. "
@@ -33,11 +36,12 @@ ASK = "Create an allocation for the tote at store 12."
 class Reader:
     """The model as the pipeline reaches it: what kind of message it says each one is, by a
     phrase of the message (``None``: it does not answer); a statement otherwise. ``rules``:
-    the sentences it reads as the speaker's lasting rule, where a message says one."""
+    the sentences it reads as the speaker's lasting rule, where a message says one;
+    ``profiles``: the ones it reads as who the speaker is."""
 
-    def __init__(self, *rules: str, **kinds: str | None) -> None:
+    def __init__(self, *rules: str, profiles: Sequence[str] = (), **kinds: str | None) -> None:
         self.kinds = {phrase.replace("_", " "): kind for phrase, kind in kinds.items()}
-        self.rules = rules
+        self.rules, self.profiles = rules, profiles
         self.read: list[str] = []
         self.known: dict[str, list[str]] = {}
 
@@ -50,6 +54,7 @@ class Reader:
         self.read.append(message)
         self.known[message] = [k["text"] for k in sent["known"]]
         ops = [_rule(r) for r in self.rules if r in message]
+        ops += [{**_rule(p), "type": "profile"} for p in self.profiles if p in message]
         for phrase, kind in self.kinds.items():
             if phrase in message.casefold():
                 return None if kind is None else {"kind": kind, "ops": ops}
@@ -104,7 +109,7 @@ async def test_what_was_made_from_a_message_that_is_no_statement_is_forgotten(
     listed = await _rules(container)
     assert "delete allocations" in listed and "ATA is 0" not in listed
 
-    reader = Reader(OWN_RULE, save_this_skill="material", for_now="request")
+    reader = Reader(OWN_RULE, profiles=BRAND_READ, save_this_skill="material", for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
 
     # without apply: a report, and nothing changed
@@ -163,7 +168,7 @@ async def test_a_message_the_model_does_not_answer_for_is_left_as_it_is(
 ) -> None:
     await _stored_without_a_model(container, uow_factory)
     before = await _texts(container, uow_factory)
-    silent = Reader(OWN_RULE, save_this_skill=None, for_now="request")
+    silent = Reader(OWN_RULE, profiles=BRAND_READ, save_this_skill=None, for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(silent)  # type: ignore[arg-type]
     report = await clean_up(container, tenant_id="acme", apply=True)
     await container.tasks.drain()
@@ -184,7 +189,7 @@ async def test_no_model_allowed_reads_nothing_and_forgets_nothing(container, uow
 async def test_one_users_messages_alone_and_at_most_so_many(container, uow_factory) -> None:
     await _stored_without_a_model(container, uow_factory, "u1")
     await _stored_without_a_model(container, uow_factory, "u2")
-    reader = Reader(OWN_RULE, save_this_skill="material", for_now="request")
+    reader = Reader(OWN_RULE, profiles=BRAND_READ, save_this_skill="material", for_now="request")
     container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
     theirs = await _texts(container, uow_factory, "u2")
     report = await clean_up(container, tenant_id="acme", user_id="u1", apply=True)
@@ -231,3 +236,32 @@ async def test_a_rule_the_patterns_read_into_a_statement_goes_unless_the_model_r
     async with uow_factory() as uow:
         thread = await uow.messages.list_thread("acme", chat.thread_id)
     assert {cheer, managers} <= {m.content for m in thread}, "the conversation keeps them"
+
+
+async def test_an_attribute_the_patterns_read_into_a_statement_goes_unless_the_model_reads_it(
+    container, uow_factory
+) -> None:
+    """A statement keeps the turn as said; who the patterns said the person is stays only
+    where the model reads it in the same words. "Priya's card says: My email is
+    priya@example.com." is a statement about Priya, and the patterns made her e-mail the
+    speaker's, replacing the speaker's own (ADR 0055); forgotten, the speaker's holds again."""
+    own, card = "My email is alex@example.com.", "Priya's card says: My email is priya@example.com."
+    chat = _chat()
+    await _stored_by_the_patterns(container, uow_factory, chat, own, card)
+    emails = [
+        m.content
+        for m in await _memories(uow_factory, chat, container)
+        if m.system_metadata.get("category") == "attribute"
+    ]
+    assert emails == [card], "as the patterns stored it: her e-mail replaced the speaker's"
+    reader = Reader(profiles=[own])
+    container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
+    done = await clean_up(container, tenant_id="acme", apply=True)
+    await container.tasks.drain()
+    await container.tasks.drain()
+    assert (done.read, done.kept, done.messages, done.forgotten) == (1, 1, 1, 1)
+    held = await _memories(uow_factory, chat, container)
+    assert [m.content for m in held if m.system_metadata.get("category") == "attribute"] == [own]
+    async with uow_factory() as uow:
+        thread = await uow.messages.list_thread("acme", chat.thread_id)
+    assert card in {m.content for m in thread}, "the conversation keeps what was said"

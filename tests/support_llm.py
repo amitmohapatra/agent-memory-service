@@ -159,25 +159,52 @@ def bound_to(
 
 
 class Reads:
-    """The model reading a person's messages, scripted: where a message says one of ``rules``
-    it reads it as the speaker's lasting rule, one of ``preferences`` as their preference, in
-    the words they gave it (as the reader is asked to); any other message is a statement it
-    reads nothing more from. With no model, no message is a rule or a preference of the
-    person's (``ObservationPipeline._unread``): a test of what a rule does once held gets it
-    the way a deployment does."""
+    """The model reading a person's messages, scripted: where a message says one of the
+    sentences given it reads it as that kind - ``rules`` the speaker's lasting rule,
+    ``preferences`` their preference, ``profiles`` who they are (an attribute), ``facts`` a
+    fact, ``plans`` something to do - in the words they gave it (as the reader is asked to). ``updates`` maps a sentence
+    to words of the memory it gives a newer value for: shown that memory among KNOWN, the
+    reader names it (``update n``), as the model does. Any other message is a statement it
+    reads nothing more from. With no model a message is kept as said and nothing is read from
+    it (ADR 0055): a test of what a value does once held gets it the way a deployment does."""
 
-    def __init__(self, rules: Sequence[str] = (), preferences: Sequence[str] = ()) -> None:
-        self.said = [(r, "rule") for r in rules] + [(p, "preference") for p in preferences]
+    def __init__(
+        self,
+        rules: Sequence[str] = (),
+        preferences: Sequence[str] = (),
+        *,
+        profiles: Sequence[str] = (),
+        facts: Sequence[str] = (),
+        plans: Sequence[str] = (),
+        updates: dict[str, str] | None = None,
+    ) -> None:
+        kinds = {
+            "rule": rules,
+            "preference": preferences,
+            "profile": profiles,
+            "fact": facts,
+            "plan": plans,
+        }
+        self.said = [(s, kind) for kind, said in kinds.items() for s in said]
+        self.updates = updates or {}
 
     def wants(self, use: str) -> bool:
         return True
 
     async def structured(self, use: str, *, user: str, **_: Any) -> dict[str, Any]:
-        message = json.loads(user)["message"]
-        return {
-            "kind": "statement",
-            "ops": [read(s, kind) for s, kind in self.said if s in message],
-        }
+        sent = json.loads(user)
+        message, known = sent["message"], sent["known"]
+        ops = []
+        for sentence, kind in self.said:
+            if sentence not in message:
+                continue
+            op = read(sentence, kind)
+            old = self.updates.get(sentence)
+            target = next((k["n"] for k in known if old and old in k["text"]), 0)
+            if target:
+                op.update(op="update", target=target)
+            ops.append(op)
+        return {"kind": "statement", "ops": ops}
 
 
 def read(sentence: str, kind: str, *, until: str = "") -> dict[str, Any]:
@@ -195,38 +222,72 @@ def read(sentence: str, kind: str, *, until: str = "") -> dict[str, Any]:
     }
 
 
-def reads(container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = ()) -> Reads:
-    """Give ``container``'s pipeline the scripted reader of ``rules`` and ``preferences``."""
+def reads(
+    container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = (), **more: Any
+) -> Reads:
+    """Give ``container``'s pipeline the scripted reader (``Reads``)."""
     from memory_service.modules.memory.gapfill import GapFill
 
-    reader = Reads(rules, preferences)
+    reader = Reads(rules, preferences, **more)
     container.services["observation_pipeline"].gapfill = GapFill(reader)  # type: ignore[arg-type]
     return reader
 
 
 @contextmanager
 def reading(
-    container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = ()
+    container: Any, rules: Sequence[str] = (), preferences: Sequence[str] = (), **more: Any
 ) -> Iterator[Reads]:
     """``reads`` for the messages said inside the block only; the pipeline reads as before
     after it (a test whose other messages are what the deployment without a model keeps)."""
     pipeline = container.services["observation_pipeline"]
     before = pipeline.gapfill
     try:
-        yield reads(container, rules, preferences)
+        yield reads(container, rules, preferences, **more)
     finally:
         pipeline.gapfill = before
 
 
 @contextmanager
 def as_the_patterns_stored(container: Any) -> Iterator[None]:
-    """The pipeline as it read a message with no model before the word patterns could no
-    longer make one a rule or preference of the person's: a store kept from then (what the
-    clean-up of ADR 0050 is for)."""
+    """The pipeline as it read a person's message with no model before memory was
+    recall-only (ADR 0053, 0055): what the word patterns read of it, and the turn as said
+    marked with what the labeller read of the whole message (its kind, a standing
+    instruction, a description of the speaker) - a store kept from then, which the clean-up
+    of ADR 0050 is for and the context still reads."""
+    from memory_service.domain.memory import lasting
+    from memory_service.modules.memory.native import (
+        normalized_hash,
+        self_description,
+        split_sentences,
+        standing_instruction,
+    )
+    from memory_service.modules.memory.statements import most_salient
+
     pipeline = container.services["observation_pipeline"]
+    provider = pipeline.provider
 
     async def read(observation: Any, ctx: Any) -> list[Any]:
-        return list(await pipeline.provider.extract(observation, ctx))
+        made = list(await provider.extract(observation, ctx))
+        sentences = split_sentences(observation.content.strip())
+        labels = await provider.labeller.label(sentences)
+        held = {
+            normalized_hash(c.content)
+            for c in made
+            if lasting(c.category, c.memory_type, c.lifetime)
+        }
+        marks = {
+            "statement_kind": most_salient(label.kind for label in labels),
+            "standing_instruction": any(standing_instruction(label) for label in labels),
+            "self_description": any(
+                self_description(s, label) for s, label in zip(sentences, labels, strict=True)
+            ),
+        }
+        turns = [
+            t.model_copy(update=marks)
+            for t in await provider.said(observation, ctx)
+            if normalized_hash(t.content) not in held
+        ]
+        return [*made, *turns]
 
     pipeline._unread = read
     try:

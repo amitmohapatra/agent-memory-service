@@ -52,9 +52,9 @@ async def test_a_year_unused_archives_the_rest_and_keeps_what_recall_needs(
     container, uow_factory
 ) -> None:
     await _say(container, uow_factory, "My dog's name is Buster and he loves the beach.")
-    await _say(container, uow_factory, "I live in Seattle.")
-    rule = "Never suggest recipes with cilantro."
-    with reading(container, rules=[rule]):
+    home, rule = "I live in Seattle.", "Never suggest recipes with cilantro."
+    with reading(container, rules=[rule], profiles=[home]):
+        await _say(container, uow_factory, home)
         await _say(container, uow_factory, rule)
     note = await _remember(
         container, uow_factory, "The offsite agenda draft is v3.", MemoryType.SEMANTIC
@@ -68,8 +68,7 @@ async def test_a_year_unused_archives_the_rest_and_keeps_what_recall_needs(
     kept = [m for m in by_id.values() if m.memory_id != note]
     assert kept and all(m.temporal.status is TemporalStatus.CURRENT for m in kept)
     categories = {m.system_metadata.get("category") for m in kept}
-    assert {"verbatim_turn", "rule"} <= categories
-    assert any(m.predicate == "lives_in" for m in kept)
+    assert {"verbatim_turn", "rule", "attribute"} <= categories  # where they live, read
     assert report.protected == len(kept)
 
     # archived leaves search; the protected turn is still found

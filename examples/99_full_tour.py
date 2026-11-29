@@ -15,7 +15,6 @@ import asyncio
 import sys
 import time
 import uuid
-from datetime import UTC, datetime
 from typing import Any
 
 from _support import FIXTURES, service
@@ -220,7 +219,6 @@ async def _tour(memory: MemoryClient) -> int:
     # ---------------------------------------------------------------- memory
     print("\n## Memory intelligence (events, remember, list, get, supersede, forget)")
     mem_ids: dict[str, str] = {}
-    before_correction = datetime.now(UTC)
 
     async def observe() -> str:
         said = ("USER", "I work at ACME Corp and my favourite editor is neovim.")
@@ -237,59 +235,41 @@ async def _tour(memory: MemoryClient) -> int:
         await asyncio.sleep(0.5)
         mems = [m async for m in user.advanced.memories.iter()]
         preds = {m.predicate: m for m in mems if m.predicate}
-        assert {"timezone", "works_at", "decided"} <= set(preds), set(preds)
-        # with no model a message is no preference of the person's: "I prefer concise
-        # answers" and the favourite editor are kept as said, not filed as preferences
-        assert not {"prefers", "favourite_editor"} & set(preds), set(preds)
-        assert any("my favourite editor is neovim" in m.content for m in mems)
-        tz = preds["timezone"]
-        assert tz.memory_type == "USER" and tz.visibility == "USER" and tz.object == "europe/berlin"
-        assert tz.evidence and tz.evidence[0].source_type == "message"
-        got = await user.advanced.memories.get(tz.memory_id)
-        assert got.memory_id == tz.memory_id and got.confidence > 0
-        mem_ids["timezone"] = tz.memory_id
-        mem_ids["employer"] = preds["works_at"].memory_id
+        assert "decided" in preds, set(preds)
+        # with no model memory is recall-only: the person's message is kept as said, and
+        # nothing - no employer, no preference - is read from it (ADR 0055)
+        [turn] = [m for m in mems if "my favourite editor is neovim" in m.content]
+        assert (turn.predicate, turn.memory_type) == ("said", "OBSERVATION"), turn
+        assert turn.visibility == "USER" and turn.evidence[0].source_type == "message"
+        got = await user.advanced.memories.get(turn.memory_id)
+        assert got.memory_id == turn.memory_id and got.confidence > 0
+        mem_ids["turn"] = turn.memory_id
         return f"{len(mems)} memories: {sorted(preds)}"
 
     await c.step("POST /v1/messages (events), GET /v1/memories, GET /v1/memories/{id}", observe)
 
-    async def consolidate() -> str:
-        nonlocal before_correction
-        await asyncio.sleep(0.05)
-        before_correction = datetime.now(UTC)
-        await asyncio.sleep(0.05)
-        await user.history.add([("USER", "Actually, my timezone is now America/New_York.")])
-        # the same fact again -> reinforce
-        await user.history.add([("USER", "My timezone is America/New_York.")])
+    async def correct() -> str:
+        # with no model a correction is kept as said beside what it corrects, each dated;
+        # with a model the reading of the earlier value is replaced (ADR 0055)
+        await user.history.add([("USER", "Actually, my favourite editor is now helix.")])
         await asyncio.sleep(0.5)
-        mems = [m async for m in user.advanced.memories.iter()]
-        tz = [m for m in mems if m.predicate == "timezone"]
-        assert len(tz) == 1 and tz[0].object == "america/new_york", [m.content for m in tz]
-        assert tz[0].reinforcement_count >= 2
-        history = [m async for m in user.advanced.memories.iter(include_superseded=True)]
-        old = next(m for m in history if m.memory_id == mem_ids["timezone"])
-        assert old.temporal_status == "SUPERSEDED" and old.superseded_by == tz[0].memory_id
-        items = await user.search("what is my timezone", kinds=["memory"])
-        # the superseded fact is never served; the turns themselves stay searchable as what
-        # was said when (a temporal question needs the old one), so "Berlin" may appear in
-        # a verbatim turn but not as the timezone fact
-        assert any("New_York" in i.text for i in items)
-        assert not any(i.id == mem_ids["timezone"] for i in items)
-        return "Berlin -> New_York superseded (history kept), repeat reinforced, recall serves only CURRENT facts"
+        said = {m.content async for m in user.advanced.memories.iter()}
+        assert "Actually, my favourite editor is now helix." in said
+        items = await user.search("which editor do I use", kinds=["memory"])
+        assert any("helix" in i.text for i in items), [i.text for i in items]
+        return "a correction kept as said, dated, and found by recall"
 
-    await c.step("consolidation: supersede + reinforce + temporal history", consolidate)
+    await c.step("recall-only: a correction is kept as said", correct)
 
     async def forget() -> str:
-        await user.forget(mem_ids["employer"])
-        await user.forget(mem_ids["employer"])  # idempotent
+        await user.forget(mem_ids["turn"])
+        await user.forget(mem_ids["turn"])  # idempotent
         mems = [m async for m in user.advanced.memories.iter()]
-        assert not any(m.memory_id == mem_ids["employer"] for m in mems)
-        items = await user.search("where do I work", kinds=["memory"])
-        # the fact is gone; the verbatim turn it was read from is not "unsaid" (forget it
-        # too to remove the sentence) - the same contract tests/e2e/test_memory_flow.py holds
-        assert not any(i.id == mem_ids["employer"] for i in items)
+        assert not any(m.memory_id == mem_ids["turn"] for m in mems)
+        items = await user.search("my favourite editor is neovim", kinds=["memory"])
+        assert not any(i.id == mem_ids["turn"] for i in items)
         try:
-            await user.advanced.memories.get(mem_ids["employer"])
+            await user.advanced.memories.get(mem_ids["turn"])
             raise AssertionError("forgotten memory still readable")
         except (NotFoundError, AuthorizationError):
             pass
@@ -371,21 +351,9 @@ async def _tour(memory: MemoryClient) -> int:
         _, deal = await around("How much did GLOBEX pay for Initech?", depth=2)
         prices = [(f.predicate, f.object) for f in deal if f.predicate == "consideration"]
         assert ("consideration", "USD 210 million") in prices, ("prices", prices)
-        # memory-derived facts are temporal (valid time): the current view has only the
-        # corrected timezone; a view dated before the correction returns the old value.
-        # The user's facts may sit on more than one ``user:amit`` entity, and the order of
-        # entities is not part of the contract: read the one that carries the timezone.
-        views = [await kg.entity(e.entity_id) for e in await kg.entities("user:amit")]
-        now = next(v for v in views if any(f.predicate == "timezone" for f in v.current))
-        tz = [(v.predicate, v.value) for v in now.current if v.predicate == "timezone"]
-        assert tz == [("timezone", "america/new_york")], ("tz", tz)
-        past = await kg.entity(now.entity.entity_id, depth=1, as_of=before_correction)
-        hood = past.neighborhood.facts if past.neighborhood else []
-        old = [(f.object, f.status) for f in hood if f.predicate == "timezone"]
-        assert old == [("europe/berlin", "SUPERSEDED")], ("old", old)
         return (
             f"{len(answer)} facts around Adjusted EBITDA (value, change, exclusions, "
-            f"counterfactual); ARR -> Recurring Revenue; 2-hop deal price; temporal as_of"
+            f"counterfactual); ARR -> Recurring Revenue; 2-hop deal price"
         )
 
     await c.step("GET /v1/graph/entities[/{id}] (free text, aliases, depth, as_of)", graph)

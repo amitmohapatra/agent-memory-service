@@ -55,7 +55,9 @@ def _native(assist=None) -> NativeMemoryIntelligence:
 
 
 async def _first(provider: NativeMemoryIntelligence, text: str, ctx=CTX):
-    cands = await provider.extract(_obs(text, ctx), ctx)
+    """The rules' reading, else the turn as said (a person's message keeps only that)."""
+    obs = _obs(text, ctx)
+    cands = await provider.extract(obs, ctx) or await provider.said(obs, ctx)
     return await provider.classify(cands[0], ctx)
 
 

@@ -180,7 +180,9 @@ async def test_memory_facts_supersession_and_as_of(container, uow_factory, monke
             uow, ctx, role=MessageRole.USER, content="hello"
         )
         await uow.commit()
-    await _observe(container, uow_factory, ctx, "I work at ACME Corp.")
+    # recorded as events of the user: the rules read the fact (with no model a person's own
+    # message is kept as said and nothing is read from it, ADR 0055)
+    await _observe(container, uow_factory, ctx, "I work at ACME Corp.", ObservationKind.EVENT)
     graph = container.services["graph"]
     first = await graph.query(ctx, entities=["ACME Corp"])
     fact = next(r for r in first.relations if r.predicate == "works_at")
@@ -190,7 +192,7 @@ async def test_memory_facts_supersession_and_as_of(container, uow_factory, monke
     day, _, triple = fact.fact_text.partition(" ")
     assert triple == "u1 works at acme corp" and day == fact.observed_at.date().isoformat()
     # supersession: the new employer is current; the old fact is closed, visible as-of the past
-    await _observe(container, uow_factory, ctx, "I work at Globex now.")
+    await _observe(container, uow_factory, ctx, "I work at Globex now.", ObservationKind.EVENT)
     now = await graph.query(ctx, entities=["Globex", "ACME Corp"])
     current = [r for r in now.relations if r.predicate == "works_at"]
     assert len(current) == 1 and current[0].status == "CURRENT"
@@ -260,7 +262,9 @@ async def test_the_graph_answers_as_of_the_date_a_question_names(container, uow_
         ("I work at Globex now.", datetime(2026, 3, 1, tzinfo=UTC)),
     ):
         async with uow_factory() as uow:
-            await submit_observation(uow, ctx, content=said, occurred_at=when)
+            await submit_observation(
+                uow, ctx, kind=ObservationKind.EVENT, content=said, occurred_at=when
+            )
             await uow.commit()
         await container.tasks.drain()
         await container.tasks.drain()

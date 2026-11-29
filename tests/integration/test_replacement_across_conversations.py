@@ -32,6 +32,7 @@ from memory_service.ports.models import NLIScore
 from tests.integration.test_feedback_projection import _admin, _submit
 from tests.integration.test_memory import _memories, _observe
 from tests.integration.test_statements_follow_the_user import _chat, _context, _recalled, _say
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -159,9 +160,8 @@ async def test_a_value_replaced_in_a_later_conversation_is_closed(
     assert forms, "the old statement is kept, as history"
     assert all(m.temporal.status is TemporalStatus.SUPERSEDED for m in forms)
     assert all(replaced_by(m.system_metadata) for m in forms)
-    # every form: the turn, and in English the fact read from it
-    if lang == "en":
-        assert {m.system_metadata["category"] for m in forms} == {"fact", "verbatim_turn"}
+    # with no model the turn is all that is kept of it (ADR 0055)
+    assert {m.system_metadata["category"] for m in forms} == {"verbatim_turn"}
 
     for where in (may, _chat()):  # the same conversation, and a new one
         recalled = await _recalled(container, where, ask)
@@ -200,13 +200,20 @@ async def test_a_weaker_contradiction_is_served_apart_as_an_earlier_value(
 async def test_a_profile_value_the_user_moved_on_from_is_marked_in_search(
     container, uow_factory
 ) -> None:
-    """ "I live in Seattle" is read as the user's residence (a USER attribute, kept for the user,
-    not the conversation) and is superseded by "I moved to Austin" in another conversation. No
-    turn of it is kept verbatim, so a later search served the message and the conversation that
-    said it unmarked beside the new city (capability eval, update-personal-moved)."""
+    """ "I live in Seattle" is read by the model as the user's residence (a USER attribute, kept
+    for the user, not the conversation) and is superseded by "I moved to Austin" in another
+    conversation. No turn of it is kept verbatim, so a later search served the message and the
+    conversation that said it unmarked beside the new city (capability eval,
+    update-personal-moved)."""
+    seattle, austin = (
+        "I live in Seattle, in the Fremont neighbourhood.",
+        "Big news: I moved to Austin last month.",
+    )
+    _scripted(container, 0.97, values=("Seattle", "Austin"))
+    reads(container, profiles=[seattle, austin], updates={austin: "Seattle"})
     april, october = _chat(), _chat()
-    await _say(container, uow_factory, april, "I live in Seattle, in the Fremont neighbourhood.")
-    await _say(container, uow_factory, october, "Big news: I moved to Austin last month.")
+    await _say(container, uow_factory, april, seattle)
+    await _say(container, uow_factory, october, austin)
 
     items = await _searched(container, _chat(), "Find me a dentist near where I live.")
     seattle = [i for i in items if "Seattle" in i.text and i.kind in ("message", "episode")]
@@ -646,11 +653,12 @@ async def test_the_model_settles_the_heads_unsure_band(
 
 async def test_a_slot_read_from_both_statements_relates_them(container, uow_factory) -> None:
     """ "I live in Leeds. The commute is short." then "I moved to Bristol last month.": no name
-    in common and no encoder. The rules read the user's ``lives_in`` from both; consolidation
-    closes the old reading (a single-valued slot), and the slot it held relates the turn it
-    came from, which the head's 0.6 then marks as an earlier value."""
+    in common and no encoder. The model reads where the user lives from both and names the
+    old reading as the one the move changes; the head's 0.6 marks it, and the turn it came
+    from, as an earlier value."""
     old, new = "I live in Leeds. The commute is short.", "I moved to Bristol last month."
     _scripted(container, 0.6, values=("Leeds", "Bristol"))
+    reads(container, profiles=["I live in Leeds.", new], updates={new: "Leeds"})
     before, after = _chat(), _chat()
     await _say(container, uow_factory, before, old)
     await _say(container, uow_factory, after, new)
@@ -820,11 +828,44 @@ async def _batch(container, uow_factory, ctx, said: Sequence[tuple[str, int]]) -
     await container.tasks.drain()  # memory.index
 
 
-async def _slot(container, uow_factory, ctx, predicate: str) -> dict[str, TemporalStatus]:
+class Employers(ScriptedNLI):
+    """A trained head: one employer contradicts another, whichever is the premise."""
+
+    NAMES = ("ACME", "Initech", "Globex")
+
+    def _contradicts(self, premise: str, hypothesis: str) -> bool:
+        return any(
+            a in premise and b in hypothesis for a in self.NAMES for b in self.NAMES if a != b
+        )
+
+
+class EmployerEncoder:
+    """A trained encoder, as far as these statements go: where someone works is one topic."""
+
+    def fingerprint(self) -> str:
+        return "frozen-employers"
+
+    async def embed_documents(self, texts: Sequence[str]) -> list[list[float]]:
+        return [[1.0, 0.0] if "work at" in t else [0.0, 1.0] for t in texts]
+
+
+def employer_reader(container, said: Sequence[str]) -> None:
+    """The model reads where the person works from each of ``said`` and, shown the nearest
+    other employer, names it as the value this one changes - whichever was said first: which
+    holds is the replacement path's to decide, by when each was said."""
+    pipeline = container.services["observation_pipeline"]
+    pipeline.replacement = CrossConversationReplacement(Employers(0.97), EmployerEncoder())  # type: ignore[arg-type]
+    reads(container, profiles=list(said), updates=dict.fromkeys(said, "work at"))
+
+
+async def employers(container, uow_factory, ctx) -> dict[str, TemporalStatus]:
+    """The user's readings of where they work: the employer and its status."""
     return {
-        m.object or m.content: m.temporal.status
+        name.lower() + (" corp" if name == "ACME" else ""): m.temporal.status
         for m in await _memories(uow_factory, ctx, container, include_superseded=True)
-        if m.predicate == predicate
+        if m.system_metadata.get("category") == "attribute"
+        for name in Employers.NAMES
+        if name in m.content
     }
 
 
@@ -837,32 +878,28 @@ async def test_a_batchs_later_value_replaces_the_earlier_as_two_calls_would(
     # two people: one user's conversations replace each other's statements (ADR 0038)
     batch, split = _chat("u1"), _chat("u2")
     said = [("I work at ACME Corp.", 45), ("I work at Globex now.", 5)]
+    employer_reader(container, [s for s, _ in said])
     await _batch(container, uow_factory, batch, said)
     for one in said:
         await _batch(container, uow_factory, split, [one])
     for chat in (batch, split):
-        assert await _slot(container, uow_factory, chat, "works_at") == {
+        assert await employers(container, uow_factory, chat) == {
             "acme corp": TemporalStatus.SUPERSEDED,
             "globex": TemporalStatus.CURRENT,
         }
-    [acme] = [
-        m
-        for m in await _memories(uow_factory, batch, container, include_superseded=True)
-        if m.object == "acme corp"
-    ]
-    [globex] = [m for m in await _memories(uow_factory, batch, container) if m.object == "globex"]
+    held = await _memories(uow_factory, batch, container, include_superseded=True)
+    readings = [m for m in held if m.system_metadata.get("category") == "attribute"]
+    [acme] = [m for m in readings if "ACME" in m.content]
+    [globex] = [m for m in readings if "Globex" in m.content]
     assert acme.temporal.superseded_by == globex.memory_id
 
 
 async def test_only_the_last_of_three_values_in_a_batch_is_current(container, uow_factory) -> None:
     chat = _chat()
-    await _batch(
-        container,
-        uow_factory,
-        chat,
-        [("I work at ACME Corp.", 90), ("I work at Initech.", 45), ("I work at Globex now.", 5)],
-    )
-    assert await _slot(container, uow_factory, chat, "works_at") == {
+    said = [("I work at ACME Corp.", 90), ("I work at Initech.", 45), ("I work at Globex now.", 5)]
+    employer_reader(container, [s for s, _ in said])
+    await _batch(container, uow_factory, chat, said)
+    assert await employers(container, uow_factory, chat) == {
         "acme corp": TemporalStatus.SUPERSEDED,
         "initech": TemporalStatus.SUPERSEDED,
         "globex": TemporalStatus.CURRENT,
@@ -883,6 +920,7 @@ async def test_a_batch_keeps_every_value_of_a_slot_that_holds_many(container, uo
 
 async def test_a_batch_replaces_nothing_across_subjects(container, uow_factory) -> None:
     chat = _chat()
+    employer_reader(container, ["I work at ACME Corp.", "I work at Globex now."])
     await _batch(
         container,
         uow_factory,
@@ -901,7 +939,7 @@ async def test_a_batch_replaces_nothing_across_subjects(container, uow_factory) 
         "The manager of Store 62 is Dan Brown.",
     }
     assert all(m.temporal.status is TemporalStatus.CURRENT for m in stores)
-    assert await _slot(container, uow_factory, chat, "works_at") == {
+    assert await employers(container, uow_factory, chat) == {
         "acme corp": TemporalStatus.SUPERSEDED,
         "globex": TemporalStatus.CURRENT,
     }

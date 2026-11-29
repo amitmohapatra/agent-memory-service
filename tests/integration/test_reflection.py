@@ -23,11 +23,11 @@ ATLAS = ("The Atlas project uses Postgres 16.", "The Atlas project runs on Kuber
 
 
 async def _observe(container, uow_factory, ctx, content, *, hints=None):
+    """A fact recorded as an event: what the rules read into facts (with no model a message
+    in a person's own words is kept as said, nothing read from it, ADR 0055)."""
     register_handlers(container)
     async with uow_factory() as uow:
-        await submit_observation(
-            uow, ctx, kind=ObservationKind.MESSAGE, content=content, hints=hints
-        )
+        await submit_observation(uow, ctx, kind=ObservationKind.EVENT, content=content, hints=hints)
         await uow.commit()
     await container.tasks.drain()
     await container.tasks.drain()

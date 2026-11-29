@@ -29,6 +29,7 @@ from memory_service.domain.ids import new_id
 from memory_service.domain.observation import ProcessingHints
 from memory_service.modules.jobs.registry import register_handlers
 from tests.integration.test_memory import _memories, _observe
+from tests.support_llm import reads
 
 pytestmark = pytest.mark.integration
 
@@ -80,8 +81,8 @@ async def test_a_code_said_in_one_chat_is_answered_in_the_next(container, uow_fa
     assert "8492" in await _recalled(container, tuesday, ASK)
 
     said = [m for m in await _memories(uow_factory, monday, container) if "8492" in m.content]
-    # the rule's reading (a fact about the cage) and the user's words as said, both theirs
-    assert {m.system_metadata["category"] for m in said} == {"fact", "verbatim_turn"}
+    # with no model, the user's words as said, theirs, and nothing read from them (ADR 0055)
+    assert {m.system_metadata["category"] for m in said} == {"verbatim_turn"}
     assert all(m.visibility is Visibility.USER for m in said)
     assert all(m.content == CODE for m in said), "the exact sentence, never a paraphrase"
     assert all(
@@ -238,8 +239,10 @@ async def test_the_same_in_another_language(container, uow_factory, said, asked,
 
 
 async def test_forgetting_or_correcting_the_code_takes_every_copy(container, uow_factory) -> None:
-    """The fact and the turn are one statement: forgetting either forgets both, and a
-    correction closes both, so the old code is never answered again."""
+    """The fact the model reads in the turn's words and the turn are one statement:
+    forgetting either forgets both, and a correction closes both, so the old code is never
+    answered again."""
+    reads(container, facts=[CODE])
     said, later = _chat(), _chat()
     await _say(container, uow_factory, said, CODE)
     fact, turn = sorted(
@@ -247,7 +250,7 @@ async def test_forgetting_or_correcting_the_code_takes_every_copy(container, uow
         key=lambda m: m.system_metadata["category"],
     )
     assert (fact.system_metadata["category"], turn.system_metadata["category"]) == (
-        "fact",
+        "source_fact",
         "verbatim_turn",
     )
     service = container.services["memory"]
@@ -269,18 +272,23 @@ async def test_forgetting_or_correcting_the_code_takes_every_copy(container, uow
 
 
 async def test_a_value_replaced_in_conversation_closes_its_turn_too(container, uow_factory) -> None:
-    """ "The cage code is 9999 now instead of 8492" supersedes the fact read from "The cage
-    code is 8492." - and the turn kept in those words, which would otherwise keep answering
-    the old code beside the new one."""
+    """ "The cage code is 9999 now instead of 8492" supersedes the fact the model read from
+    "The cage code is 8492." - and the turn kept in those words, which would otherwise keep
+    answering the old code beside the new one."""
+    from tests.integration.test_replacement_across_conversations import _scripted
+
+    first, now = "The cage code is 8492.", "The cage code is 9999 now instead of 8492."
+    _scripted(container, 0.97, values=("8492", "9999"))
+    reads(container, facts=[first, now], updates={now: "8492"})
     chat = _chat()
-    await _say(container, uow_factory, chat, "The cage code is 8492.")
-    await _say(container, uow_factory, chat, "The cage code is 9999 now instead of 8492.")
+    await _say(container, uow_factory, chat, first)
+    await _say(container, uow_factory, chat, now)
     old = [
         m
         for m in await _memories(uow_factory, chat, container, include_superseded=True)
         if m.content == "The cage code is 8492."
     ]
-    assert {m.system_metadata["category"] for m in old} == {"fact", "verbatim_turn"}
+    assert {m.system_metadata["category"] for m in old} == {"source_fact", "verbatim_turn"}
     assert all(m.temporal.status is TemporalStatus.SUPERSEDED for m in old)
     assert all(m.temporal.superseded_by for m in old)
     current = {m.content for m in await _memories(uow_factory, chat, container)}
@@ -295,6 +303,7 @@ async def test_a_value_replaced_in_conversation_closes_its_turn_too(container, u
 async def test_forgetting_reaches_an_archived_copy(container, uow_factory) -> None:
     """A copy that automatic forgetting archived is still the forgotten statement: it is
     deleted with the other, so ``restore`` cannot bring the words back."""
+    reads(container, facts=[CODE])
     chat = _chat()
     await _say(container, uow_factory, chat, CODE)
     said = {
@@ -302,7 +311,7 @@ async def test_forgetting_reaches_an_archived_copy(container, uow_factory) -> No
         for m in await _memories(uow_factory, chat, container)
         if m.content == CODE
     }
-    fact, turn = said["fact"], said["verbatim_turn"]
+    fact, turn = said["source_fact"], said["verbatim_turn"]
     async with container.database.engine.begin() as conn:
         await conn.execute(
             text("UPDATE memories SET temporal_status = 'ARCHIVED' WHERE memory_id = :id"),

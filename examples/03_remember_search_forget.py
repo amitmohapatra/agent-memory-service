@@ -1,7 +1,8 @@
 """03 · Memories: what the service learns, what you state, how a fact changes, and recall.
 
-A user message becomes memories in the background: "my timezone is ..." is a fact about the
-user. ``remember`` states one directly. When a fact changes, the old one is superseded, not
+A user message is kept as it was said, in the background; with a model the service also reads
+what it says of the user ("my timezone is ..."), and with none it reads nothing (recall-only,
+ADR 0055). ``remember`` states a memory directly. When a fact changes, the old one is superseded, not
 deleted: it stays readable in a temporal view and is never served as current. ``search``
 (``POST /v1/recall``) returns ranked items without assembling a bundle, and ``forget`` takes
 one out of everything.
@@ -20,7 +21,8 @@ async def main() -> None:
     async with service() as svc, svc.client() as memory:
         ctx = memory.bind(user_id=f"u-{run_id()}", thread_id=f"thr-{run_id()}")
 
-        # learned from what was said (the job ran inline, so it is there when this returns)
+        # kept as said (the job ran inline, so it is there when this returns); this example
+        # runs with no model, so nothing is read from it
         await ctx.history.add([("USER", "My timezone is Europe/Berlin.")])
         # stated directly, verbatim
         preference = await ctx.remember(
@@ -31,7 +33,7 @@ async def main() -> None:
         memories = [m async for m in ctx.advanced.memories.iter()]
         for m in memories:
             print(f"{m.memory_type:<11} {m.temporal_status:<10} {m.content}")
-        assert any(m.predicate == "timezone" for m in memories)
+        assert any(m.content == "My timezone is Europe/Berlin." for m in memories)
 
         # a fact changes: the new version is current, the old one is closed and kept
         moved = await ctx.update(task.memory_id, "The brief is due on Monday.", reason="moved")

@@ -67,7 +67,9 @@ from the ones it says are no statement (`tools/clean_up.py`).
   person's own account) keeps the turn as said and what was read of who the person is; a
   rule, instruction or preference made of it stays only when the model reads the person's
   own in the same words (amended by ADR 0053: it kept everything made from it, so "Keep it
-  up!" said to a friend stayed the person's instruction).
+  up!" said to a friend stayed the person's instruction); and, by ADR 0055, an attribute too
+  stays only when the model reads it in the same words ("Priya's card says: My email is ..."
+  had replaced the speaker's own e-mail).
 - What a model read (ADR 0047), documents, events, imports and feedback notes.
 - The transcript: a forgotten turn is still a message of its conversation, read by that
   conversation's window and by `memory_search` over messages.

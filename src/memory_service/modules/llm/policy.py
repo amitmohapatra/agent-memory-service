@@ -11,7 +11,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 
 from memory_service.config.constants import LLM, LLMTuning
-from memory_service.config.settings import ALL_LLM_USES, OPT_IN_LLM_USES
+from memory_service.config.settings import ALL_LLM_USES, OPT_IN_LLM_USES, LLMSettings
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.documents import Document
 from memory_service.ports.credentials import ModelIdentity
@@ -30,6 +30,22 @@ class ModelAccess:
 
 #: No policy row at any level: every use but the opt-in ones, and reads assisted. Without a
 #: key this allows nothing in automatic mode, because nothing can pay (``LLMAssist.wants``).
+#: What a service with no model reachable says of its memory, where it says what it runs
+#: (``/version``'s ``degraded``, the startup log): ADR 0055.
+RECALL_ONLY = (
+    "memory: recall-only - no model is configured, so each message is kept as said and "
+    "retrieved, and nothing is read from it (no rule, preference or profile of the person); "
+    "production needs a model"
+)
+
+
+def recall_only(llm: LLMSettings) -> bool:
+    """Whether no model call can go anywhere: no service endpoint and no agent may register
+    one. A tenant whose policy leaves out ``contextual_extraction`` is recall-only too, and
+    its policy (``GET /v1/model-key/policy``) says so."""
+    return llm.endpoint is None and not llm.accept_agent_endpoints
+
+
 DEFAULT_ACCESS = ModelAccess(
     uses=frozenset(ALL_LLM_USES) - OPT_IN_LLM_USES, read_assist=True, has_key=False
 )

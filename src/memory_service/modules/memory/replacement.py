@@ -1049,24 +1049,32 @@ class CrossConversationReplacement:
         adjudicator settles what the head leaves in between. ``claimed``: the model said
         ``new`` updates or contradicts the one old memory - the same slot with another value,
         a stated change - which still needs the head's contradiction; on its doubt nothing is
-        replaced and both stay."""
+        replaced and both stay.
+
+        When each was said decides which replaces which, never the order of reading (as for
+        a statement, ``_related``): a reading replaces only what was said before it, and one
+        said after ``new`` is judged as replacing it. "I work at ACME Corp." said six weeks
+        ago and read after "I work at Globex now." (said five days ago) closed Globex."""
         olds = [o for o in olds if o.memory_id != new.memory_id]
         if not self.enabled or not olds:
             return Outcome()
-        pairs = [
-            _Pair(
-                new,
-                old,
+
+        def pair(unit: CanonicalMemory, old: CanonicalMemory) -> _Pair:
+            relation = (
                 Relation(False, False, apart=False, shared_slot=True)
                 if claimed
                 else relate(
-                    anchors(new.content, new.lang or None),
+                    anchors(unit.content, unit.lang or None),
                     anchors(old.content, old.lang or None),
-                    new.content,
+                    unit.content,
                     old.content,
-                ),
+                )
             )
-            for old in olds
+            return _Pair(unit, old, relation)
+
+        later = new.temporal.observed_at
+        pairs = [
+            pair(old, new) if old.temporal.observed_at > later else pair(new, old) for old in olds
         ]
         if self.embedding is not None:
             await self._cosines(pairs)
@@ -1076,7 +1084,39 @@ class CrossConversationReplacement:
         await self._contradiction(pairs)
         kinds = [StatementKind.CORRECTION] if claimed else []
         best = await self._decide(pairs, kinds, ctx)
-        return await self._apply(uow, ctx, best, olds, now=now)
+        outcome = await self._apply(uow, ctx, best, [*olds, new], now=now)
+        await self._turns_read(uow, ctx, outcome, now=now)
+        return outcome
+
+    @staticmethod
+    async def _turns_read(
+        uow: UnitOfWork, ctx: MemoryExecutionContext, outcome: Outcome, *, now: datetime
+    ) -> None:
+        """The turn each replaced reading was read from, marked an earlier value of what
+        replaced it - never closed, the turn may say more (``_forms``). Left as it was, "I
+        prefer email updates." answered beside "Actually, not email - Slack." as a current
+        memory: the context shows the turn, not its reading (ADR 0052)."""
+        by_message = {
+            ev.message_id: m
+            for m in outcome.changed
+            if unverified_representation(m.system_metadata)
+            for ev in m.evidence
+            if ev.message_id
+        }
+        if not by_message:
+            return
+        turn_ids = await uow.memories.turns_of(ctx.tenant_id, sorted(by_message))
+        reading_of = {turn: by_message[message] for message, turn in turn_ids.items()}
+        changed = {m.memory_id for m in outcome.changed}
+        for turn in await uow.memories.get_many(ctx.tenant_id, sorted(reading_of)):
+            reading = reading_of[turn.memory_id]
+            if turn.memory_id in changed or turn.owner_principal != reading.owner_principal:
+                continue
+            unit, decision = outcome.decisions[reading.memory_id]
+            apply(turn, unit, Decision(Grade.EARLIER, decision.score, decision.reason), now=now)
+            await uow.memories.update(turn)
+            outcome.changed.append(turn)
+            outcome.decisions[turn.memory_id] = (unit, decision)
 
     async def _replaced_by_later(
         self,
@@ -1558,12 +1598,17 @@ async def reinstate(
         return []
     out: list[CanonicalMemory] = []
     for memory in await uow.memories.replaced_by_any(tenant_id, ids):
-        if memory.deleted_at is not None or replaced_by(memory.system_metadata) not in ids:
+        marked = replaced_by(memory.system_metadata)
+        if memory.deleted_at is not None or (marked is not None and marked not in ids):
             continue
         metadata = dict(memory.system_metadata)
         mark = metadata.pop("replaced_by", None) or {}
+        # closed by the replacement path, or by consolidation (a one-valued slot, no mark):
+        # "Priya's card says: My email is ..." took the speaker's own e-mail's slot, and
+        # forgetting it left the speaker with none
+        closed = marked is None or mark.get("grade") == Grade.SUPERSEDED.value
         if (
-            mark.get("grade") == Grade.SUPERSEDED.value
+            closed
             and memory.temporal.status is TemporalStatus.SUPERSEDED
             and memory.temporal.superseded_by in ids
         ):

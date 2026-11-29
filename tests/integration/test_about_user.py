@@ -2,7 +2,12 @@
 profile section): their team's laptops, the currency of their books, what kind of business
 they run. A request that shares no word with it ("How do I install the VPN client?") is still
 answered for that setup, as an assistant's saved memories are. Bounded, the user's own and their
-workspace's only, and a corrected value never comes back."""
+workspace's only, and a corrected value never comes back.
+
+With no model nothing is read from a person's message any more (ADR 0055), and a model's
+reading of who they are goes to the ``user`` block: the section shows what a store written
+before then marked as a self-description, which it still holds until it is cleaned up
+(``as_the_patterns_stored``)."""
 
 from __future__ import annotations
 
@@ -14,9 +19,16 @@ from memory_service.domain.enums import Lifetime, MemoryType, MessageRole, Visib
 from tests.integration.test_memory import _memories
 from tests.integration.test_replacement_across_conversations import _scripted
 from tests.integration.test_statements_follow_the_user import _chat, _say
-from tests.support_llm import reading
+from tests.support_llm import as_the_patterns_stored, reading
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(autouse=True)
+def _stored_before(container):
+    """Every message here is stored as the patterns stored it."""
+    with as_the_patterns_stored(container):
+        yield
 
 
 async def _about(container, ctx, query: str) -> str:
