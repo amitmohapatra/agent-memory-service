@@ -535,3 +535,19 @@ async def test_a_message_says_its_origin_only_when_a_person_did_not_type_it(ctx)
     await ctx.history.add([("USER", "hello"), {"role": "USER", "content": "x", "origin": "app"}])
     sent = _body(route)["messages"]
     assert "origin" not in sent[0] and sent[1]["origin"] == "app"
+
+
+def test_a_found_message_says_when_and_whether_it_is_from_here() -> None:
+    from trellis.memory.models import SearchItem
+
+    item = SearchItem.model_validate(
+        {
+            "id": "msg_1",
+            "kind": "message",
+            "text": "user: when does store 12 open?",
+            "said_at": "2026-11-28T09:14:03+00:00",
+            "here": False,
+        }
+    )
+    assert item.said_at == "2026-11-28T09:14:03+00:00" and item.here is False
+    assert SearchItem(id="m", kind="memory", text="x").here is None

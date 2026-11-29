@@ -370,6 +370,11 @@ class SearchItem(BaseModel):
     page: int | None = None
     #: the conversation an ``episode`` item is, or a ``message`` item is in
     thread_id: str | None = None
+    #: a ``message``: when it was said, to the second, with its zone (RFC 3339)
+    said_at: str | None = None
+    #: a ``message``: true when from the conversation the search was made from, false when
+    #: from another; None when the search named no conversation
+    here: bool | None = None
     #: true when a later memory replaced this one (only ``as_of``/``known_at`` return those)
     superseded: bool | None = None
     #: who said it: the person's id, or ``assistant`` for an agent's reply

@@ -7086,6 +7086,18 @@
             "description": "The document it comes from, for a chunk or a summary.",
             "title": "Document Id"
           },
+          "here": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "for a message: true when it is from the conversation the search is made from, false when from another; absent when the search names no conversation",
+            "title": "Here"
+          },
           "id": {
             "description": "The item's id (mem_..., chk_..., a summary or a message id): what to cite and to fetch.",
             "title": "Id",
@@ -7128,6 +7140,18 @@
             ],
             "description": "The 1-based page of the document it is on, when the document has pages.",
             "title": "Page"
+          },
+          "said_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "for a message: when it was said, to the second, with its zone (RFC 3339)",
+            "title": "Said At"
           },
           "speaker": {
             "anyOf": [

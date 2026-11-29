@@ -1143,10 +1143,12 @@
     "dates": "str | None = None",
     "debug": "dict[str, Any] | None = None",
     "document_id": "str | None = None",
+    "here": "bool | None = None",
     "id": "str (required)",
     "kind": "Literal['memory', 'chunk', 'summary', 'episode', 'message', 'fact', 'belief'] (required)",
     "observed_on": "str | None = None",
     "page": "int | None = None",
+    "said_at": "str | None = None",
     "speaker": "str | None = None",
     "superseded": "bool | None = None",
     "text": "str (required)",
@@ -1501,5 +1503,5 @@
    "signature": "() -> 'MemoryContext | None'"
   }
  },
- "version": "0.6.16"
+ "version": "0.6.17"
 }

@@ -7,6 +7,16 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Added (service, SDK 0.6.17): a found message says when it was said and whether it is from here
+
+- **`said_at` and `here` on a message `memory_search` returns** (by time or by its words;
+  SDK `SearchItem.said_at`, `SearchItem.here`): when it was said, to the second, with its
+  zone (RFC 3339), beside `observed_on`; and `true` when it is from the conversation the
+  search is made from, `false` when from another, absent when the search names none. With
+  two conversations open, "what was my previous question?" got both conversations' messages
+  with only their day: one Haiku run of two answered with the other conversation's question,
+  and the agent made a second call (`past_result`) to learn a message's time.
+
 ### Fixed (service): a model's reading typed a belief comes as the turn it was read from
 
 - **A reading is told by its evidence, not its type** (`is_derived`): what the model read

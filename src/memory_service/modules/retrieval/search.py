@@ -175,6 +175,15 @@ class SearchItem(BaseModel):
         description="the conversation an episode is, or a message is in (its messages: "
         "/v1/threads)",
     )
+    said_at: str | None = Field(
+        default=None,
+        description="for a message: when it was said, to the second, with its zone (RFC 3339)",
+    )
+    here: bool | None = Field(
+        default=None,
+        description="for a message: true when it is from the conversation the search is made "
+        "from, false when from another; absent when the search names no conversation",
+    )
     superseded: bool | None = Field(
         default=None,
         description="true when a later statement replaced or corrected what this says: a "
@@ -356,12 +365,23 @@ def candidate_item(c: Candidate, *, debug: bool, text_chars: int | None = None) 
     )
 
 
-def _message_item(m: Message, overlap: float, *, debug: bool, text_chars: int | None) -> SearchItem:
+def _message_item(
+    m: Message,
+    overlap: float,
+    *,
+    asking: str | None,
+    debug: bool,
+    text_chars: int | None,
+) -> SearchItem:
+    """``m`` as a search item: when it was said, and whether it is from the conversation
+    ``asking`` (none: not said)."""
     return SearchItem(
         id=m.message_id,
         kind="message",
         text=_clip(f"{m.role.value}: {m.content}", text_chars),
         observed_on=m.occurred_at.date().isoformat(),
+        said_at=m.occurred_at.isoformat(),
+        here=m.thread_id == asking if asking else None,
         thread_id=m.thread_id,
         debug={"overlap": round(overlap, 3), "sequence": m.sequence} if debug else None,
     )
@@ -692,7 +712,10 @@ class Searcher:
                 since=since,
                 until=until,
             )
-        items = [_message_item(m, 0.0, debug=debug, text_chars=text_chars) for m in read]
+        items = [
+            _message_item(m, 0.0, asking=ctx.thread_id, debug=debug, text_chars=text_chars)
+            for m in read
+        ]
         replies = {m.message_id: m for m in read if m.role is MessageRole.ASSISTANT}
         return SearchResult(
             items=await self._mark_replaced(ctx, items, replies),
@@ -732,7 +755,10 @@ class Searcher:
             return (-shared, other, -(m.occurred_at.timestamp() if other else m.sequence))
 
         hits.sort(key=order)
-        return [(_message_item(m, n, debug=debug, text_chars=text_chars), m) for n, m in hits]
+        return [
+            (_message_item(m, n, asking=ctx.thread_id, debug=debug, text_chars=text_chars), m)
+            for n, m in hits
+        ]
 
     async def earlier_chats(self, ctx: MemoryExecutionContext, query: str) -> list[EarlierChatLine]:
         """What the assistant answered in the user's earlier conversations of this workspace
