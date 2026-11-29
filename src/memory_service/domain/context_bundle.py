@@ -283,16 +283,15 @@ class EvidenceReport(BaseModel):
     llm_tokens: int = Field(default=0, description="LLM tokens spent building this report")
 
 
-#: How many of the highest-ranked memories are repeated above the chronological timeline.
+#: How many of the highest-ranked memories are printed above the chronological timeline.
 #:
 #: Attention over a long context is measurably U-shaped: with the gold document first,
 #: in the middle, or last, accuracy is 75.8 / 53.8 / 63.2 per cent (arXiv 2307.03172).
 #: A strictly chronological list of a hundred memories drops the best-ranked evidence
-#: wherever its date happens to fall, which for most questions is the trough. Ten is the
-#: largest block that stays inside the first screen of the prompt, and the timeline keeps
-#: its full shape because the ten are replaced there by a one-line pointer rather than
-#: deleted: the ranking is added at the cost of ten short lines, not of a second copy.
-#: How many memories go above the timeline, where the model reads first.
+#: wherever its date happens to fall, which for most questions is the trough. The timeline
+#: keeps its full shape because each memory printed above stands there as a one-line pointer
+#: (``SHOWN_ABOVE``) rather than a second copy: the ranking costs one short line per memory
+#: (about 360 estimated tokens for the thirty on a LoCoMo context), not its body twice.
 #:
 #: Measured on the full 1986-question LoCoMo set: of the gold evidence that any single memory
 #: carries, 69.6% sits at rank 0-9, 12.3% at 10-19, 7.2% at 20-29, 10.9% at 30-49 and NOTHING
@@ -314,17 +313,18 @@ MOST_RELEVANT_MAX = 30
 #: Share of the bundle promoted out of the timeline, and whether the block is repeated at the
 #: end as well as the head.
 #:
-#: BOTH OFF. A share of 0.0 leaves the floor above as the whole rule, which is the ten this
-#: renderer always used. 0.35 was shipped on the paper's argument and then measured: it
-#: costs about 10 per cent more rendered characters - every promoted memory leaves a
+#: BOTH OFF. A share of 0.0 leaves the floor above (``MOST_RELEVANT_MAX``) as the whole rule.
+#: 0.35 was shipped on the paper's argument and then measured: it costs about 10 per cent more
+#: rendered characters - every promoted memory leaves a
 #: pointer line behind, which I had wrongly called token-neutral - and it cannot be shown
 #: to help, because the only instrument available without an answerer is evidence recall,
 #: and that is saturated at 0.9785 across every cell of the ablation. A knob that has a
 #: measured cost and an unmeasurable benefit does not belong on by default.
 #:
-#: Ten was chosen to stay inside the first screen, against a bundle that is a hundred memories
-#: at judged depth - so ninety per cent of the ranked set existed only inside a ~21,000
-#: character chronological list, which is the trough the paper above measures at 53.8 per cent.
+#: The block was ten at first, chosen to stay inside the first screen, against a bundle that
+#: is a hundred memories at judged depth - so ninety per cent of the ranked set existed only
+#: inside a ~21,000 character chronological list, which is the trough the paper above
+#: measures at 53.8 per cent.
 #: Read directly, that is what the failures look like: sixteen of fifty-two misses declined
 #: with the evidence present, and two pairs prove it was reachable - "which events has Jon
 #: participated in" answered "networking events, one on 20 June 2023" while "when did Jon
