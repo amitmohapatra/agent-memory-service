@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 
 import pytest
 
@@ -40,6 +40,8 @@ FIVE_DAYS_AGO, SIX_WEEKS_AGO, FORTY_FIVE_DAYS_AGO = (
     NOW - timedelta(days=42),
     NOW - timedelta(days=45),
 )
+#: the start (UTC) of the day "I work at Globex now." was said
+SAID_DAY_STARTS = datetime.combine(FIVE_DAYS_AGO.date(), time.min, tzinfo=UTC)
 
 
 OLD = "I work at ACME Corp. My shift starts at six."
@@ -94,10 +96,11 @@ async def _assert_globex_current_acme_its_history(container, uow_factory, ctx) -
     assert globex.temporal.status is TemporalStatus.CURRENT
     assert acme.temporal.status is TemporalStatus.SUPERSEDED
     assert acme.temporal.superseded_by == globex.memory_id
-    # closed where Globex begins: the day it was said (a reading's time), not when either
-    # was read
-    assert acme.temporal.valid_to == globex.temporal.valid_from
-    assert globex.temporal.valid_from.date() == FIVE_DAYS_AGO.date()
+    # closed where Globex begins, which is not when either was read: the reading starts on
+    # the day its words name ("now": the day it was said, ``gapfill._day``) at the start of
+    # that day (``gapfill.candidate`` keeps a day, not an instant), and a replaced value
+    # ends where the newer one starts (``TemporalState.since``)
+    assert acme.temporal.valid_to == globex.temporal.valid_from == SAID_DAY_STARTS
 
 
 async def test_an_earlier_said_value_sent_later_does_not_replace_the_current_one(
@@ -125,7 +128,9 @@ async def test_across_conversations_too(container, uow_factory) -> None:
         if m.content == old
     ]
     assert turn.temporal.status is TemporalStatus.SUPERSEDED
-    assert turn.temporal.valid_to.date() == FIVE_DAYS_AGO.date()
+    # the turn ends where the reading that replaced it starts: the start of the day Globex
+    # was said (as above)
+    assert turn.temporal.valid_to == SAID_DAY_STARTS
 
 
 async def test_a_batch_said_out_of_order_keeps_the_later_said_value(container, uow_factory) -> None:
