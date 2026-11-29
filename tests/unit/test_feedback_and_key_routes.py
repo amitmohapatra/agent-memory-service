@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import secrets
 from collections.abc import Iterator
+from datetime import UTC, datetime
 
 import httpx
 import pytest
@@ -69,13 +70,16 @@ def test_feedback_is_stored_once_per_id_and_bound_to_the_headers(app_client: Tes
         "trace_id": "0af7651916cd43dd8448eb211c80319c",
         "created_at": "2020-01-01T00:00:00Z",
     }
+    before = datetime.now(UTC)
     first = app_client.post("/v1/feedback", headers=USER, json=body)
+    after = datetime.now(UTC)
     assert first.status_code == 201, first.text
     record = first.json()
     assert record["feedback_id"] == "fb_route_1" and record["tenant_id"] == TENANT
     # provenance is the request's, never the body's
     assert record["trace_id"] == first.headers["X-Trace-ID"] != body["trace_id"]
-    assert record["created_at"].startswith("2026")
+    # when the service stored it, never the body's 2020 (and no calendar year that expires)
+    assert before <= datetime.fromisoformat(record["created_at"]) <= after
     assert record["workspace_id"] == "fin" and record["user_id"] == "alice"
     assert record["projection"] is None  # the 201 body precedes the projector
     again = app_client.post("/v1/feedback", headers=USER, json=body)
