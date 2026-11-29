@@ -26,10 +26,10 @@ from memory_service.application.services import Services
 from memory_service.config.constants import CONTEXT, FROZEN_MODELS, RETRIEVAL
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.context_bundle import ContextBundle, ConversationWindow
-from memory_service.domain.enums import QueryType
+from memory_service.domain.enums import EvidenceStatus, QueryType
 from memory_service.modules.authz.service import AuthorizationService
 from memory_service.modules.authz.visibility import VisibilitySpecification
-from memory_service.modules.context.builder import ContextBuilder
+from memory_service.modules.context.builder import FRAME_TOKENS, ContextBuilder, candidate_to_item
 from memory_service.modules.context.views import full_view
 from memory_service.modules.llm.assist import LLMAssist
 from memory_service.modules.retrieval.engine import Candidate, RetrievalResult
@@ -252,10 +252,11 @@ async def test_memory_companions_survive_a_full_primary_cap_but_obey_tokens(edge
     result.candidates.append(companion)
     bundle = builder._assemble(QUERY, result, ConversationWindow(), 500, "revision")
     assert [m.item_id for m in bundle.memories] == ["mem_0", "mem_1", "mem_bridge"]
-    budget = sum(m.token_estimate for m in bundle.memories[:2])
+    # the print around the items is reserved first (``FRAME_TOKENS``), then the two as printed
+    budget = sum(m.token_estimate for m in bundle.memories[:2]) + FRAME_TOKENS
     tight = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
     assert [m.item_id for m in tight.memories] == ["mem_0", "mem_1"]
-    assert sum(m.token_estimate for m in tight.memories) <= budget
+    assert sum(m.token_estimate for m in tight.memories) <= budget - FRAME_TOKENS
 
 
 # ---------------------------------------------------------------------------
@@ -842,3 +843,100 @@ async def test_a_learned_skill_says_which_rule_forbids_its_step_with_the_hints_o
         rendered.splitlines()
     )
     await builder.close()
+
+
+# ---------------------------------------------------------------------------
+# a seed passage and its unit, when the unit does not fit the budget
+
+
+def _passage(node: str, words: int, score: float) -> Candidate:
+    return Candidate(
+        record_id=f"chk_{node}",
+        kind="chunk",
+        text=" ".join(["revenue"] * words),
+        score=score,
+        retrievers=["dense"],
+        payload={"node_id": node, "document_id": "doc_1", "page": 1},
+    )
+
+
+def _two_seeds(best_companion: int, lower_companion: int) -> RetrievalResult:
+    """Two seed passages, each needing one companion of the given length: the best-ranked
+    seed ``a`` (group ``ga``) and a lower-ranked one ``b`` (group ``gb``)."""
+    candidates = [
+        _passage("a", 20, 0.9),
+        _passage("b", 20, 0.8),
+        _passage("ta", best_companion, 0.3),
+        _passage("tb", lower_companion, 0.3),
+    ]
+    return RetrievalResult(
+        routed=QueryRouter().routed(
+            QUERY, QueryType.DOCUMENT_LOCAL, identifiers=[], signals={}, has_thread=False
+        ),
+        candidates=candidates,
+        visibility=VisibilitySpecification(tenant_id="acme", keys=frozenset({"tenant:acme"})),
+        diagnostics={
+            "evidence": {
+                "status": "COMPLETE",
+                "required_groups": ["ga", "gb"],
+                "satisfied_groups": ["ga", "gb"],
+                "missing_groups": [],
+            },
+            "evidence_targets": {"ga": ["ta"], "gb": ["tb"]},
+            "evidence_seed_groups": {"a": ["ga"], "b": ["gb"]},
+        },
+    )
+
+
+def _budget_for(builder: ContextBuilder, result: RetrievalResult, *nodes: str) -> int:
+    """The budget that holds the frame and the passages of ``nodes`` as printed, no more."""
+    priced = {c.payload["node_id"]: candidate_to_item(c).token_estimate for c in result.candidates}
+    return FRAME_TOKENS + sum(priced[n] for n in nodes)
+
+
+async def test_the_best_passage_left_out_for_the_budget_leaves_the_context_incomplete():
+    """The best-ranked seed's unit does not fit and a lower seed's does: what the context
+    carries does not answer what the best passage answers, so its groups still apply - they
+    are missing, the context is INCOMPLETE, and the note names the best-ranked passage."""
+    builder = _builder(memories=0)
+    result = _two_seeds(best_companion=400, lower_companion=10)
+    budget = _budget_for(builder, result, "b", "tb")
+    bundle = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
+    assert {k.item_id for k in bundle.knowledge} == {"chk_b", "chk_tb"}
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    assert "ga" in bundle.evidence.missing_groups
+    assert any("best-ranked passage" in n for n in bundle.evidence.notes)
+
+
+async def test_a_lower_passage_left_out_for_the_budget_keeps_the_context_complete():
+    """The mirror: the best-ranked seed and its unit fit, a lower seed's unit does not. What
+    the context carries is whole; the lower seed's groups no longer apply, and the note says
+    a lower-ranked passage was left out."""
+    builder = _builder(memories=0)
+    result = _two_seeds(best_companion=10, lower_companion=400)
+    budget = _budget_for(builder, result, "a", "ta")
+    bundle = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
+    assert {k.item_id for k in bundle.knowledge} == {"chk_a", "chk_ta"}
+    assert bundle.evidence.status is EvidenceStatus.COMPLETE
+    assert bundle.evidence.required_groups == ["ga"]
+    assert any("lower-ranked passage" in n for n in bundle.evidence.notes)
+
+
+async def test_the_best_passage_alone_left_out_is_incomplete_with_nothing_missing():
+    """The best-ranked seed's companion is carried on its own (it ranks above the seed) and the
+    seed alone does not fit: no companion is missing, yet what best answers the question is
+    not there. INCOMPLETE, with no missing group (a missing group names a companion that is
+    not in the bundle), and the note names the best-ranked passage."""
+    builder = _builder(memories=0)
+    result = _two_seeds(best_companion=10, lower_companion=10)
+    seed = next(c for c in result.candidates if c.payload["node_id"] == "a")
+    seed.text = " ".join(["revenue"] * 400)
+    companion = next(c for c in result.candidates if c.payload["node_id"] == "ta")
+    companion.score = 0.95
+    result.candidates.sort(key=lambda c: -c.score)
+    budget = _budget_for(builder, result, "ta", "b", "tb")
+    bundle = builder._assemble(QUERY, result, ConversationWindow(), budget, "revision")
+    assert {k.item_id for k in bundle.knowledge} == {"chk_ta", "chk_b", "chk_tb"}
+    assert bundle.evidence.status is EvidenceStatus.INCOMPLETE
+    assert bundle.evidence.missing_groups == []
+    assert any("best-ranked passage" in n for n in bundle.evidence.notes)

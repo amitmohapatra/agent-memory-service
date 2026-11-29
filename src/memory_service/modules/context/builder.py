@@ -31,7 +31,9 @@ from memory_service.domain.context_bundle import (
     ScoreKind,
     UnusedEvidence,
     WindowMessage,
+    _memory_line,
     earlier_chats_section,
+    frame,
 )
 from memory_service.domain.conversation import Message
 from memory_service.domain.enums import (
@@ -49,7 +51,7 @@ from memory_service.modules.authz.service import AuthorizationService
 from memory_service.modules.context.check import NOTE as CHECK_NOTE
 from memory_service.modules.context.check import ContextCheck, without
 from memory_service.modules.context.coverage import unanswered
-from memory_service.modules.context.demand import RELATED, Recall, related, said_once
+from memory_service.modules.context.demand import RELATED, Recall, printed, related, said_once
 from memory_service.modules.context.demand import standing as standing_only
 from memory_service.modules.context.evidence import NO_SHARED_TERM
 from memory_service.modules.context.handles import BundleRecords, record_of
@@ -213,7 +215,7 @@ def candidate_to_item(c: Candidate) -> ContextItem:
     # item on the wire carried relevance=0.0 and score_kind="fusion" regardless of what
     # produced it — the incomparable-scale problem its docstring describes was still live.
     raw, kind, relevance = _relevance(c)
-    return ContextItem(
+    item = ContextItem(
         item_id=c.record_id,
         representation=c.representation,
         text=c.text,
@@ -228,7 +230,6 @@ def candidate_to_item(c: Candidate) -> ContextItem:
         section_path=p.get("section_path"),
         expanded_from=c.expanded_from,
         expansion_edge=c.expansion_edge,
-        token_estimate=estimate_tokens(c.text),
         attributes={
             k: v
             for k, v in p.items()
@@ -267,6 +268,28 @@ def candidate_to_item(c: Candidate) -> ContextItem:
             and v not in (None, [], {})
         },
     )
+    return item.model_copy(update={"token_estimate": printed_tokens(item, c.kind)})
+
+
+#: The most a context prints around its items (``context_bundle.frame``).
+FRAME_TOKENS: Final = estimate_tokens(frame())
+
+
+def printed_tokens(item: ContextItem, kind: str) -> int:
+    """What ``item`` costs as the context prints it (``ContextBundle.render``): a memory's
+    line with its handle, day, weekday, speaker and resolved dates; a passage with its handle
+    and section; a summary as its list line - and the line break after it. A graph fact is not
+    printed, and costs its text as before."""
+    if kind == "memory":
+        shown = _memory_line(item, "m00")
+    elif kind == "chunk":
+        section = f" ({item.section_path})" if item.section_path else ""
+        shown = f"[d00]{section}\n{item.text}\n"
+    elif kind == "summary":
+        shown = f"- [s00] {item.text}"
+    else:
+        shown = item.text
+    return estimate_tokens(shown) + 1
 
 
 @dataclass(frozen=True)
@@ -732,20 +755,28 @@ class ContextBuilder:
         result.diagnostics.setdefault("timings_ms", {}).update(timings.ms)
         pinned, pinned_tokens = within_budget(pinned, budget)
         said_before, said_tokens = _within(answered_before, budget - pinned_tokens)
-        bundle = self._assemble(
+        bundle = self._packed(
             query, result, conversation, budget - pinned_tokens - said_tokens, found.revision_fp
         )
         shown = pinned_tokens + said_tokens
-        # the further about_user lines take only what the memories left of the budget
-        pinned.profile, more = with_more_about(
-            pinned.profile, budget - bundle.token_estimate - shown
+        # the further about_user lines take only what the context left of the budget as it
+        # prints (the memories' lines, the pointers, the headings and the legend included)
+        left = budget - estimate_tokens(
+            bundle.model_copy(
+                update={
+                    "earlier_chats": said_before,
+                    "profile": pinned.profile,
+                    "thread_summary": pinned.thread_summary,
+                    "procedures": pinned.procedures,
+                    "tools": pinned.tools,
+                }
+            ).render()
         )
+        pinned.profile, more = with_more_about(pinned.profile, left)
         shown += more
         # and then the earlier answers' passages and further answers, from what is still left
-        said_before, more = _roomier(
-            said_before, answered_before, budget - bundle.token_estimate - shown
-        )
-        shown += more
+        said_before, extra = _roomier(said_before, answered_before, left - more)
+        shown += extra
         self._remember_semantic(found, result, bundle)
         bundle = bundle.model_copy(
             update={
@@ -760,8 +791,10 @@ class ContextBuilder:
             }
         )
         bundle = await self._without_this_chat(ctx, bundle, window)
-        bundle = await self._checked(
-            query, await self._as_asked(ctx, found, bundle, visibility), result, began
+        bundle = printed(
+            await self._checked(
+                query, await self._as_asked(ctx, found, bundle, visibility), result, began
+            )
         )
         spent = self.assist.tokens_used() - tokens_before
         return bundle.model_copy(
@@ -1389,6 +1422,32 @@ class ContextBuilder:
             }
         )
 
+    def _packed(
+        self,
+        query: str,
+        result: RetrievalResult,
+        window: ConversationWindow,
+        budget: int,
+        revision_fp: str,
+    ) -> ContextBundle:
+        """``_assemble`` against what the frame prints. The reserve is a guess at the frame;
+        once a context is assembled what its frame prints is known (the legend, the headings,
+        the pointer lines), so the items are packed again against that, and what the guess
+        held back goes to the memories rather than to what is added after them. More items
+        can print more frame (a heading, a legend line, pointer lines), so the second packing
+        is taken only when it fits as printed; otherwise the first stands."""
+        first = self._assemble(query, result, window, budget, revision_fp)
+        reserve = _frame_printed(first, window)
+        for _ in range(2):
+            if reserve >= FRAME_TOKENS:
+                break
+            closer = self._assemble(query, result, window, budget, revision_fp, reserve=reserve)
+            frame = _frame_printed(closer, window)
+            if closer.token_estimate - reserve + frame <= budget:
+                return closer
+            reserve = frame  # the items it took print more frame: pack against that
+        return first
+
     def _assemble(
         self,
         query: str,
@@ -1396,6 +1455,7 @@ class ContextBuilder:
         window: ConversationWindow,
         budget: int,
         revision_fp: str,
+        reserve: int = FRAME_TOKENS,
     ) -> ContextBundle:
         # A rendered window is in the rendered text, all of it. The messages form is replayed by
         # the caller as its own conversation: it takes the conversation's usual share of the
@@ -1406,7 +1466,9 @@ class ContextBuilder:
             if window.form is WindowFormat.RENDERED
             else min(window.token_estimate, self.cfg.conversation_token_budget)
         )
-        remaining = budget - drawn
+        # what prints around the items (the legend, the headings) is reserved: each item is
+        # priced as printed (``printed_tokens``), so the print fits the budget it was given
+        remaining = budget - drawn - reserve
         memories: list[ContextItem] = []
         primary_memories = 0
         knowledge: list[ContextItem] = []
@@ -1459,7 +1521,7 @@ class ContextBuilder:
                 unit = [(c, item)] + (companions_for(node) if node in seed_groups else [])
                 cost = sum(it.token_estimate for _, it in unit)
                 if cost > remaining:
-                    if len(unit) > 1:
+                    if node in seed_groups:
                         skipped_seeds.append(c.record_id)
                         if not seen_seed:
                             top_seed_skipped.extend(seed_groups.get(node, []))
@@ -1530,8 +1592,10 @@ class ContextBuilder:
             ev.node_id for item in (*knowledge, *summaries) for ev in item.evidence if ev.node_id
         }
         if report.required_groups and report.status is not EvidenceStatus.INSUFFICIENT:
-            # groups required only by seeds that were left out (with their companions) no
-            # longer apply to what is in the bundle
+            # groups required only by lower-ranked seeds that were left out (with their
+            # companions) no longer apply to what is in the bundle; the best-ranked seed's
+            # still do when its unit did not fit: each is missing only when its companion is
+            # not carried, and the seed left out is what makes the bundle INCOMPLETE
             seeds_in = {
                 str(c.payload.get("node_id"))
                 for c in result.candidates
@@ -1539,7 +1603,8 @@ class ContextBuilder:
             }
             applicable = {
                 g for node, names in seed_groups.items() if node in seeds_in for g in names
-            } or set(report.required_groups)
+            } | set(top_seed_skipped) or set(report.required_groups)
+            lower_skipped = len(skipped_seeds) - bool(top_seed_skipped)
             report = report.model_copy(
                 update={
                     "required_groups": [g for g in report.required_groups if g in applicable],
@@ -1549,10 +1614,18 @@ class ContextBuilder:
                         *report.notes,
                         *(
                             [
-                                f"{len(skipped_seeds)} lower-ranked passage(s) left out: their "
+                                "the best-ranked passage that needs companion evidence was "
+                                "left out: it did not fit the token budget with that evidence"
+                            ]
+                            if top_seed_skipped
+                            else []
+                        ),
+                        *(
+                            [
+                                f"{lower_skipped} lower-ranked passage(s) left out: their "
                                 "companion evidence did not fit the token budget"
                             ]
-                            if skipped_seeds
+                            if lower_skipped
                             else []
                         ),
                     ],
@@ -1565,10 +1638,13 @@ class ContextBuilder:
                     strict=False,
                 )
             )
+            # a missing group names a companion that is not in the bundle; the best-ranked
+            # seed left out makes the bundle INCOMPLETE even when every companion is carried
+            # (its companion packed on its own, the passage alone did not fit)
             dropped = [
                 g for g, ids in targets_by_group.items() if ids and not (set(ids) & included_nodes)
             ]
-            if dropped:
+            if dropped or top_seed_skipped:
                 missing = sorted(set(report.missing_groups) | set(dropped))
                 report = report.model_copy(
                     update={
@@ -1577,7 +1653,10 @@ class ContextBuilder:
                         "satisfied_groups": [
                             g for g in report.satisfied_groups if g not in missing
                         ],
-                        "notes": [*report.notes, "companion evidence exceeded the token budget"],
+                        "notes": [
+                            *report.notes,
+                            *(["companion evidence exceeded the token budget"] if dropped else []),
+                        ],
                     }
                 )
         report = self._related_evidence(report, memories, knowledge)
@@ -1624,6 +1703,23 @@ class ContextBuilder:
             revision_fingerprint=revision_fp,
             diagnostics=diagnostics,
         )
+
+
+def _frame_printed(bundle: ContextBundle, window: ConversationWindow) -> int:
+    """What an assembled context prints beyond its items as priced: the legend, the headings,
+    the pointer lines (a window printed in the text is its own part, not the frame)."""
+    printed_window = window.token_estimate if window.form is WindowFormat.RENDERED else 0
+    items = sum(
+        it.token_estimate
+        for it in (
+            *bundle.memories,
+            *bundle.knowledge,
+            *bundle.graph_facts,
+            *bundle.summaries,
+            *bundle.history,
+        )
+    )
+    return max(0, estimate_tokens(bundle.render()) - printed_window - items)
 
 
 def _without_replayed_summary(

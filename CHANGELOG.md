@@ -7,6 +7,17 @@ each entry says which one moved. Decisions behind each change are in the
 
 ## Unreleased
 
+### Fixed (service): a context that leaves out the best passage for its budget is INCOMPLETE
+
+- **When the best-ranked passage that needs companion evidence does not fit the token
+  budget, the context is `INCOMPLETE`**, and its notes say the best-ranked passage was left
+  out; it used to read `COMPLETE` as soon as a lower passage with its companions fitted, and a
+  harness then told its model nothing was missing. `missing_evidence` still lists only the
+  companions that are not there, so `INCOMPLETE` can come with none. A lower-ranked passage
+  left out is as before. The budget a caller gives is now what the context prints (the
+  legend, headings, handles and pointer lines counted), and the reported estimate is the
+  rendered text's.
+
 ### Fixed (service): the earlier-chat read no longer grows with the length of a user's chats
 
 - **The words of a question are compared with the newest messages until enough match**,
