@@ -15,6 +15,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 import pytest
+from sqlalchemy import event
 
 from memory_service.domain.context import MemoryExecutionContext
 from memory_service.domain.conversation import MessageToolCall
@@ -352,6 +353,74 @@ async def test_more_earlier_answers_come_when_the_context_has_room(
         without = await builder.build(_chat(), ask, token_budget=budget)
         assert len(without.earlier_chats) <= 3
         assert [m.text for m in without.memories] == [m.text for m in with_more.memories]
+
+
+async def _words_matched_on(container, statement: str, parameters: dict) -> int:
+    """How many messages the read compared with the question's words: ``EXPLAIN ANALYZE`` of
+    the statement as it ran, the rows of every plan node that filters on the words (those it
+    kept and those it removed), in one process so no parallel worker splits the count."""
+
+    def matched(node: dict) -> int:
+        here = (
+            (node.get("Actual Rows", 0) + node.get("Rows Removed by Filter", 0))
+            * node.get("Actual Loops", 1)
+            if "~~" in str(node.get("Filter", ""))  # LIKE / ILIKE, as a plan writes them
+            else 0
+        )
+        return here + sum(matched(child) for child in node.get("Plans", ()))
+
+    async with container.database.engine.begin() as conn:
+        await conn.exec_driver_sql("SET LOCAL max_parallel_workers_per_gather = 0")
+        plan = (
+            await conn.exec_driver_sql("EXPLAIN (ANALYZE, FORMAT JSON) " + statement, parameters)
+        ).scalar_one()
+    return matched(plan[0]["Plan"])
+
+
+@pytest.mark.parametrize("per_chat", [40, 160])
+async def test_the_earlier_chat_read_stops_at_its_limit_however_long_the_history(
+    container, uow_factory, per_chat: int
+) -> None:
+    """Every message of the user's chats shares a word with the question. The read keeps the
+    newest ``limit`` of them and compares the words with no more messages than that: its work
+    is the same for 40 messages a chat as for 160, where it used to compare every message of
+    the user's hundred newest chats before it sorted them (the earlier-chat section of a
+    context took seconds for a user with long chats)."""
+    limit = 50
+    ann = _chat()
+    async with uow_factory() as uow:
+        for chat in range(4):
+            thread = ann.model_copy(update={"thread_id": new_id("thread")})
+            for n in range(per_chat):
+                await container.services["conversation"].append_message(
+                    uow,
+                    thread,
+                    role=MessageRole.ASSISTANT if n % 2 else MessageRole.USER,
+                    content=f"Chat {chat}, note {n}: the Merino Hoodie sold {n} units.",
+                    occurred_at=MONDAY.replace(minute=n % 60, second=chat),
+                )
+        await uow.commit()
+    ran: list[tuple[str, dict]] = []
+
+    def record(conn, cursor, statement, parameters, context, executemany) -> None:  # type: ignore[no-untyped-def]
+        if "FROM messages" in statement and "LIKE" in statement.upper():
+            ran.append((statement, parameters))
+
+    engine = container.database.engine.sync_engine
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        async with uow_factory() as uow:
+            found = await uow.messages.owned_recent(
+                "acme", "ann", workspace_id="ws1", limit=limit, threads=100, words=["hoodie"]
+            )
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+    newest = sorted(found, key=lambda m: (-m.occurred_at.timestamp(), m.message_id))
+    assert len(found) == limit
+    assert [m.message_id for m in found] == [m.message_id for m in newest]
+    [(statement, parameters)] = ran
+    assert await _words_matched_on(container, statement, parameters) <= limit
 
 
 async def test_an_answer_given_many_messages_ago_is_still_found(container, uow_factory) -> None:
