@@ -29,6 +29,13 @@ each entry says which one moved. Decisions behind each change are in the
   as long again (`transport.ANSWERED_BY_DEADLINE`). A context the service could not take (503,
   a refused connection) is still retried, and every other call's retries are as they were.
 
+### Changed (service): the thread's turns come before the learned skills and tools
+
+- **The rendered context prints the profile, the conversation summary, the thread's own turns
+  (`## Recent conversation`, then `## Run record`), then the learned skills and the tools, then
+  what memory found**; the turns used to come after the skills and tools. Same sections, same
+  words, same token count; the full form is unchanged.
+
 ### Fixed (service): a context that leaves out the best passage for its budget is INCOMPLETE
 
 - **When the best-ranked passage that needs companion evidence does not fit the token

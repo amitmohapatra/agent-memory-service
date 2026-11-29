@@ -638,10 +638,17 @@ class ContextBundle(BaseModel):
         """Plain-text rendering suitable for a system prompt, citing by handle. Nothing is
         shown twice: what ``redundant`` names is left out."""
         refs = {item_id: handle for handle, item_id in self.handles().items()}
-        parts = pinned_sections(self.profile, self.thread_summary, self.procedures, self.tools)
+        # the profile and the conversation summary, then the thread's own turns and the tools
+        # they used, then the learned skills and the tools to use, then what memory found
+        parts = [
+            s for s in (profile_section(self.profile), summary_section(self.thread_summary)) if s
+        ]
         if self.conversation.shown:
             parts.append(f"## Recent conversation\n{self.conversation.rendered}")
         parts += record_section(self.conversation)
+        parts += [
+            s for s in (skills_section(self.procedures, self.tools), tools_section(self.tools)) if s
+        ]
         parts += earlier_chats_section(self.earlier_chats)
         repeated = self.redundant()
         memories = [m for m in self.memories if m.item_id not in repeated]
@@ -960,8 +967,9 @@ def pinned_sections(
     procedures: Sequence[SkillView],
     tools: ToolHints | None,
 ) -> list[str]:
-    """What every prompt starts from: the profile, the thread summary, the learned skills
-    and the tool hints, in that order."""
+    """The pinned sections: the profile, the thread summary, the learned skills and the tool
+    hints (``ContextBundle.render`` prints the thread's own turns between the summary and the
+    skills)."""
     sections = (
         profile_section(profile),
         summary_section(summary),
