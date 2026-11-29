@@ -121,3 +121,78 @@ def test_every_section_printed_is_in_the_estimate() -> None:
         "FY26 review",
     ):
         assert part in shown.render()
+
+
+def test_the_thread_comes_after_the_summary_and_before_the_skills_and_tools() -> None:
+    """The order a full context prints its sections in: the profile, the conversation summary,
+    the thread's own turns and the tools they used, then the learned skills and the tools to
+    use, then what memory found, then the rest."""
+    import re
+    from datetime import UTC, datetime
+
+    from memory_service.domain.context_bundle import (
+        EarlierChatLine,
+        ProfileBlockView,
+        ThreadSummaryView,
+    )
+    from memory_service.domain.enums import MessageRole
+    from memory_service.domain.tools import SkillView, ToolCandidate, ToolHints
+
+    full = _bundle(40, 100_000).model_copy(
+        update={
+            "profile": [ProfileBlockView(block="user", text="name: Priya", version=1)],
+            "thread_summary": ThreadSummaryView(
+                text="FY26 review.", covers_to_sequence=3, version=1
+            ),
+            "conversation": ConversationWindow(
+                rendered="USER: and the margin?", message_ids=["m"], record="- get_sales W47"
+            ),
+            "procedures": [
+                SkillView(
+                    id="sk_1",
+                    name="weekly-report",
+                    steps=["get_sales"],
+                    success_rate=1.0,
+                    support=3,
+                )
+            ],
+            # a weak candidate (it does not answer the question itself), the next step
+            "tools": ToolHints(
+                candidates=[ToolCandidate(name="get_sales", score=1.0, confidence=0.1)],
+                next="get_sales",
+            ),
+            "earlier_chats": [
+                EarlierChatLine(
+                    message_id="msg_1",
+                    role=MessageRole.ASSISTANT,
+                    text="The margin was 12%.",
+                    thread_id="thread_old",
+                    said_at=datetime(2026, 11, 1, tzinfo=UTC),
+                )
+            ],
+            "knowledge": [
+                ContextItem(
+                    item_id="chk_1",
+                    representation=Representation.CHUNK,
+                    text="Adjusted EBITDA rose to EUR 98m.",
+                    citation="chunk_id:chk_1",
+                )
+            ],
+            "evidence": EvidenceReport(status=EvidenceStatus.INCOMPLETE),
+        }
+    )
+    headings = re.findall(r"^## (.+)$", full.render(), flags=re.MULTILINE)
+    assert headings == [
+        "Profile",
+        "Conversation summary",
+        "Recent conversation",
+        "Run record",
+        "Learned skills for this task",
+        "Tools",
+        "Earlier conversations",
+        "How to read memory",
+        "Most relevant",
+        "Memories",
+        "Knowledge",
+        "Evidence status (long-term memory)",
+    ], headings
